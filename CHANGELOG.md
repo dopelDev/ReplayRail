@@ -2,6 +2,17 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.10 - 2026-11-28
+
+### Fixed
+
+- `ReplayRailWebSocket.subscribe()` watches the WebSocket's `receive()` for the client's
+  disconnect and stops as soon as it arrives. Before, a client that disconnected from an
+  idle channel left its read loop running until an event arrived or the server shut
+  down; with uvicorn, the loop kept reading after the close until shutdown cancelled it.
+  Messages from the client are ignored, and WebSocket objects without `receive()` keep
+  the previous behavior.
+
 ## 0.2.9 - 2026-11-28
 
 ### Changed
