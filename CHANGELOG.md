@@ -2,6 +2,17 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.17 - 2026-11-28
+
+### Added
+
+- Added `ROADMAP.md` with the planned features, in a suggested order that is still open.
+
+### Changed
+
+- `ACTION_PLAN_ReplayRail.md` is marked as historical: it was completed through v0.2.0,
+  and its instructions no longer apply.
+
 ## 0.2.16 - 2026-11-28
 
 ### Changed
