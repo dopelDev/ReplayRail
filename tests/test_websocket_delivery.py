@@ -10,6 +10,7 @@ They cover the WebSocket contract agreed for ReplayRail 0.2.x:
 
 from __future__ import annotations
 
+import asyncio
 import os
 from collections.abc import AsyncIterator
 from typing import Any
@@ -46,6 +47,17 @@ class FakeWebSocket:
 
     async def close(self, code: int = 1000, reason: str | None = None) -> None:
         self.closed.append((code, reason))
+
+
+class ScriptedReceiveWebSocket(FakeWebSocket):
+    """A fake WebSocket whose receive() returns the client messages put in ``incoming``."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.incoming: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+
+    async def receive(self) -> dict[str, Any]:
+        return await self.incoming.get()
 
 
 class ReadHookStore:
@@ -191,6 +203,14 @@ def order_created() -> NewEvent:
     return NewEvent(channel="orders", type="order.created", payload={"order_id": "ord_123"})
 
 
+async def wait_for_reads(store: ReadHookStore, count: int) -> None:
+    for _ in range(200):
+        if len(store.read_cursors) >= count:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"expected {count} reads, got {len(store.read_cursors)}")
+
+
 @pytest.mark.asyncio
 async def test_event_published_between_reads_is_delivered_with_memory_store() -> None:
     store = PublishAfterFirstEmptyRead(MemoryEventStore(), order_created())
@@ -266,3 +286,38 @@ async def test_store_without_latest_cursor_starts_live_reads_from_dollar() -> No
 
     assert store.read_cursors[0] == "$"
     assert websocket.closed == []
+
+
+@pytest.mark.asyncio
+async def test_idle_subscription_stops_reading_when_the_client_disconnects() -> None:
+    store = ReadHookStore(MemoryEventStore(), reads=1000)
+    websocket = ScriptedReceiveWebSocket()
+    subscription = asyncio.create_task(
+        ReplayRailWebSocket(make_rail(store)).subscribe(websocket, channel="orders")
+    )
+    await wait_for_reads(store, 2)
+
+    await websocket.incoming.put({"type": "websocket.disconnect", "code": 1001})
+    await asyncio.wait_for(subscription, timeout=1)
+    reads_at_disconnect = len(store.read_cursors)
+    await asyncio.sleep(0.05)
+
+    assert len(store.read_cursors) == reads_at_disconnect
+    assert websocket.closed == []
+
+
+@pytest.mark.asyncio
+async def test_client_messages_do_not_end_the_subscription() -> None:
+    store = ReadHookStore(MemoryEventStore(), reads=1000)
+    websocket = ScriptedReceiveWebSocket()
+    subscription = asyncio.create_task(
+        ReplayRailWebSocket(make_rail(store)).subscribe(websocket, channel="orders")
+    )
+    await wait_for_reads(store, 1)
+
+    await websocket.incoming.put({"type": "websocket.receive", "text": "hello"})
+    await wait_for_reads(store, len(store.read_cursors) + 2)
+    assert not subscription.done()
+
+    await websocket.incoming.put({"type": "websocket.disconnect", "code": 1000})
+    await asyncio.wait_for(subscription, timeout=1)

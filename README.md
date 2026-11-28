@@ -130,6 +130,8 @@ The check is conservative: a cursor that is exactly the last trimmed event also 
 
 With 4400 and 4410, `subscribe()` returns normally. With 1011 it also raises `WebSocketDeliveryError`, so the server logs the failure. The codes are available as `CLOSE_INVALID_REQUEST`, `CLOSE_REPLAY_WINDOW_EXPIRED` and `CLOSE_INTERNAL_ERROR` in `replayrail.integrations.fastapi`.
 
+`subscribe()` also watches the WebSocket's `receive()` for the client's disconnect and stops reading as soon as it arrives, so a client that leaves an idle channel does not leave a read loop behind. Messages from the client are ignored. A custom WebSocket object without `receive()` is only noticed when a send fails.
+
 A browser client can react to them like this:
 
 ```js

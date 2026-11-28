@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+import asyncio
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from typing import Any, Protocol
 
@@ -53,6 +54,10 @@ class ReplayRailWebSocket:
         with 4400, and a cursor older than retained history closes with 4410. Store failures
         and other server errors close with 1011 and raise WebSocketDeliveryError, so the
         server can log them.
+
+        If the WebSocket has ``receive()``, as Starlette and FastAPI WebSockets do, it is
+        watched for the client's disconnect, so delivery stops as soon as the client goes
+        away, even on an idle channel. Messages from the client are ignored.
         """
         try:
             if auto_accept:
@@ -63,7 +68,7 @@ class ReplayRailWebSocket:
             raise WebSocketDeliveryError(f"websocket accept failed: {exc}") from exc
 
         try:
-            await self._deliver(websocket, channel, last_event_id)
+            await self._deliver_until_disconnect(websocket, channel, last_event_id)
         except InvalidChannelError:
             await _close(websocket, CLOSE_INVALID_REQUEST, "invalid_channel")
         except InvalidCursorError:
@@ -76,6 +81,30 @@ class ReplayRailWebSocket:
             reason = "store_error" if isinstance(exc, StoreError) else "internal_error"
             await _close(websocket, CLOSE_INTERNAL_ERROR, reason)
             raise WebSocketDeliveryError(f"websocket delivery failed: {exc}") from exc
+
+    async def _deliver_until_disconnect(
+        self,
+        websocket: WebSocketLike,
+        channel: str,
+        last_event_id: str | None,
+    ) -> None:
+        receive = getattr(websocket, "receive", None)
+        if receive is None:
+            # Without receive(), a disconnect is only noticed when a send fails.
+            await self._deliver(websocket, channel, last_event_id)
+            return
+
+        delivery = asyncio.ensure_future(self._deliver(websocket, channel, last_event_id))
+        disconnect = asyncio.ensure_future(_wait_for_disconnect(receive))
+        try:
+            await asyncio.wait((delivery, disconnect), return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            disconnect.cancel()
+            delivery.cancel()
+            await asyncio.wait((delivery, disconnect))
+        if not delivery.cancelled():
+            # Delivery ended first, so it raised: let subscribe() map the error.
+            delivery.result()
 
     async def _deliver(
         self,
@@ -132,6 +161,19 @@ class ReplayRailWebSocket:
 
 def event_to_dict(event: ReplayEvent) -> dict[str, Any]:
     return replay_event_to_dict(event)
+
+
+async def _wait_for_disconnect(receive: Callable[[], Awaitable[Any]]) -> None:
+    """Return once the client disconnects. Messages from the client are ignored.
+
+    An error from receive() also ends the wait, because the connection is no longer
+    usable.
+    """
+    with suppress(Exception):
+        while True:
+            message = await receive()
+            if isinstance(message, Mapping) and message.get("type") == "websocket.disconnect":
+                return
 
 
 async def _close(websocket: WebSocketLike, code: int, reason: str) -> None:
