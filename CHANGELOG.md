@@ -2,6 +2,15 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.2 - 2026-11-28
+
+### Changed
+
+- `RELEASE.md` now covers both remotes (Gitea `origin` and GitHub `github`) and their CI,
+  annotated release tags, the dependency pins in `constraints-dev.txt`, and the 0.2.x
+  versioning: each completed phase of work is released as the next patch version until
+  0.3.0.
+
 ## 0.2.1 - 2026-11-27
 
 ### Added
