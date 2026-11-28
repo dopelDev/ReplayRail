@@ -1,11 +1,14 @@
 # Exact package versions installed by the Docker gate on Python 3.14 on
 # 2026-11-27, when pytest, ruff, mypy, build and twine check all passed.
 #
-# Dockerfile.test installs the project with `pip install -c constraints-dev.txt`,
-# so local and CI runs repeat this set. The ranges in pyproject.toml are what
-# users of the library resolve against; this file only applies to the gate.
+# Dockerfile.test installs this list in its own layer with
+# `pip install -r constraints-dev.txt`, then installs the project with
+# `pip install -c constraints-dev.txt`, so local and CI runs repeat this set.
+# The ranges in pyproject.toml are what users of the library resolve against;
+# this file only applies to the gate.
 #
-# To refresh it: remove `-c constraints-dev.txt` from Dockerfile.test, run the
+# To refresh it: in Dockerfile.test, remove the `pip install -r
+# constraints-dev.txt` step and the `-c constraints-dev.txt` option, run the
 # gate, and replace the list below with the output of
 #   docker compose run --rm --no-deps test python -m pip freeze --exclude-editable
 annotated-doc==0.0.7

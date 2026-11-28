@@ -7,12 +7,16 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
 
 WORKDIR /workspace
 
-COPY pyproject.toml README.md constraints-dev.txt ./
-COPY src ./src
-
 # constraints-dev.txt pins every package to the versions the gate last passed with.
+# Installing them in their own layer, before pyproject.toml and the sources are
+# copied, keeps that layer cached when only the version or the code changes.
+COPY constraints-dev.txt ./
 RUN python -m pip install pip==26.3 \
-    && python -m pip install -c constraints-dev.txt -e ".[redis,fastapi,dev]"
+    && python -m pip install -r constraints-dev.txt
+
+COPY pyproject.toml README.md ./
+COPY src ./src
+RUN python -m pip install -c constraints-dev.txt -e ".[redis,fastapi,dev]"
 
 COPY . .
 
