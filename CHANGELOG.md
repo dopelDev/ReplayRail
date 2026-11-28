@@ -2,6 +2,15 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.9 - 2026-11-28
+
+### Changed
+
+- The README documents the WebSocket close codes (4400, 4410 and 1011) with what the
+  client should do and a browser example, the live start through
+  `ReplayRail.latest_cursor()` and what custom stores need for it, and how expired
+  cursors are detected.
+
 ## 0.2.8 - 2026-11-28
 
 ### Fixed
