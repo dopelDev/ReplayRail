@@ -2,6 +2,18 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.11 - 2026-11-28
+
+### Changed
+
+- The FastAPI example closes the rail in a `lifespan` handler instead of the deprecated
+  `@app.on_event("shutdown")`, and a smoke test runs it against Redis.
+- The `dev` extra includes `websockets`, which uvicorn needs to serve WebSockets; without
+  it, `uvicorn examples.fastapi_app:app` answered the handshake with 404. The README says
+  what to install in your own application.
+- pytest-asyncio's `asyncio_default_fixture_loop_scope` is set to `"function"`, which
+  removes its deprecation warning.
+
 ## 0.2.10 - 2026-11-28
 
 ### Fixed
