@@ -1,0 +1,16 @@
+# Exact versions of the build backend (hatchling) and its dependencies, used to build
+# ReplayRail in the Docker gate and in the publish workflows. pyproject.toml keeps only
+# a lower bound in [build-system], so other builders can use newer versions.
+#
+# Since pip 26.2, regular constraints files no longer apply to isolated build
+# environments, so this file is passed with `pip install --build-constraint` and
+# `python -m build --dependency-constraints-txt`.
+#
+# To refresh it: create a virtual environment, install hatchling into it, and replace
+# the list below with that environment's `pip freeze` output.
+hatchling==1.33.0
+packaging==26.4
+pathspec==1.1.1
+pluggy==1.7.0
+tomlkit==0.15.3
+trove-classifiers==2026.9.21.13

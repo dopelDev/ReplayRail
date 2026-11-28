@@ -19,5 +19,5 @@ services:
              ruff check . &&
              ruff format --check . &&
              mypy src/replayrail &&
-             python -m build &&
+             python -m build --dependency-constraints-txt constraints-build.txt &&
              twine check dist/*"

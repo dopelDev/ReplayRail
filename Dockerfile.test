@@ -14,10 +14,13 @@ COPY constraints-dev.txt ./
 RUN python -m pip install pip==26.3 \
     && python -m pip install -r constraints-dev.txt
 
-COPY pyproject.toml README.md ./
+# constraints-build.txt pins the build backend. Regular constraints files no longer
+# apply to isolated builds (pip 26.2), so it is passed with --build-constraint.
+COPY pyproject.toml README.md constraints-build.txt ./
 COPY src ./src
-RUN python -m pip install -c constraints-dev.txt -e ".[redis,fastapi,dev]"
+RUN python -m pip install --build-constraint constraints-build.txt \
+    -c constraints-dev.txt -e ".[redis,fastapi,dev]"
 
 COPY . .
 
-CMD ["sh", "-c", "pytest -p no:cacheprovider && ruff check . && ruff format --check . && mypy src/replayrail && python -m build && twine check dist/*"]
+CMD ["sh", "-c", "pytest -p no:cacheprovider && ruff check . && ruff format --check . && mypy src/replayrail && python -m build --dependency-constraints-txt constraints-build.txt && twine check dist/*"]

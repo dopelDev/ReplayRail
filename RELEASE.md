@@ -32,14 +32,14 @@ docker compose run --rm test
 docker compose down
 ```
 
-The test image installs the development dependencies with the versions pinned in `constraints-dev.txt`. The test service runs:
+The test image installs the development dependencies with the versions pinned in `constraints-dev.txt`, and builds with the backend versions pinned in `constraints-build.txt`. The test service runs:
 
 ```bash
 pytest -p no:cacheprovider
 ruff check .
 ruff format --check .
 mypy src/replayrail
-python -m build
+python -m build --dependency-constraints-txt constraints-build.txt
 twine check dist/*
 ```
 
@@ -123,4 +123,5 @@ Use TestPyPI only as a package upload and install smoke test. Do not treat TestP
 
 - Do not publish from an unverified working tree.
 - Do not publish if `twine check dist/*` fails.
+- The publish workflows install pip, build and twine at the versions in `constraints-dev.txt` and build with the backend pinned in `constraints-build.txt`, like the Docker gate.
 - The publish workflow expects PyPI Trusted Publishing. It does not store a PyPI API token in the repository.

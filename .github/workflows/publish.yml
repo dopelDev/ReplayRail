@@ -26,10 +26,13 @@ jobs:
           python-version: "3.14"
 
       - name: Install build tools
-        run: python -m pip install --upgrade pip build twine
+        # The same pip, build and twine versions as the Docker gate.
+        run: |
+          python -m pip install pip==26.3
+          python -m pip install -c constraints-dev.txt build twine
 
       - name: Build package
-        run: python -m build
+        run: python -m build --dependency-constraints-txt constraints-build.txt
 
       - name: Check package metadata
         run: twine check dist/*

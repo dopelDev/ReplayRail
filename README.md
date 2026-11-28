@@ -300,16 +300,18 @@ docker compose run --rm test
 docker compose down
 ```
 
-The test service uses Python 3.14 by default, installs `.[redis,fastapi,dev]` with the versions pinned in `constraints-dev.txt`, runs Redis through Compose, sets `REDIS_URL=redis://redis:6379`, and executes:
+The test service uses Python 3.14 by default, installs `.[redis,fastapi,dev]` with the versions pinned in `constraints-dev.txt`, builds with the backend versions pinned in `constraints-build.txt`, runs Redis through Compose, sets `REDIS_URL=redis://redis:6379`, and executes:
 
 ```bash
 pytest -p no:cacheprovider
 ruff check .
 ruff format --check .
 mypy src/replayrail
-python -m build
+python -m build --dependency-constraints-txt constraints-build.txt
 twine check dist/*
 ```
+
+`pyproject.toml` only sets a minimum `hatchling` version in `[build-system]`, so other builders can use newer ones.
 
 ## Intentionally Not Included In v0.2
 
