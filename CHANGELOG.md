@@ -2,6 +2,25 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.31 - 2026-11-28
+
+### Added
+
+- `PostgresEventStore` in `replayrail.stores.postgres`, a store for applications that
+  already run PostgreSQL, with the new `postgres` extra (`asyncpg>=0.32`).
+  - The application passes in its asyncpg pool. `close()` leaves the pool open.
+  - Publishes to one channel run one at a time, so event IDs follow commit order
+    without gaps.
+  - Reads that wait for events are woken by `LISTEN/NOTIFY`, on one connection per
+    store.
+  - `create_tables()` creates the tables, and `schema_sql()` returns the same SQL for
+    the application's own migrations.
+  - The idempotency options work as in `RedisStreamStore`.
+  - JSONB cannot hold the NUL character, so publishing an event that contains it raises
+    `StoreError`.
+- The contract test suite also runs on PostgreSQL. The Docker gate starts a
+  `postgres:19` service whose data lives in memory.
+
 ## 0.2.30 - 2026-11-28
 
 ### Added
