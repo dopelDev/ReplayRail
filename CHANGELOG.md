@@ -2,6 +2,19 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.14 - 2026-11-28
+
+### Changed
+
+- The build backend is pinned where ReplayRail is built: `constraints-build.txt` fixes
+  `hatchling` 1.33.0 and its dependencies for the Docker gate and the publish workflows,
+  while `[build-system]` keeps only a lower bound (`hatchling>=1.33`). Since pip 26.2,
+  regular constraints files do not reach isolated builds, so the file is passed with
+  `--build-constraint` and `python -m build --dependency-constraints-txt`.
+- The publish workflows install pip, `build` and `twine` at the gate's versions instead of
+  the latest ones, and the GitHub CI workflow runs with read-only permissions and a
+  20-minute timeout.
+
 ## 0.2.13 - 2026-11-28
 
 ### Changed
