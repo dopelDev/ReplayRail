@@ -110,7 +110,7 @@ Replay cursors use Redis Stream ID format:
 
 The live-only cursor `$` is accepted for blocking reads and WebSocket startup. If a replay cursor is invalid, ReplayRail raises `InvalidCursorError`. If a store can determine that a valid cursor is older than retained history, ReplayRail raises `ReplayWindowExpiredError`. Over a WebSocket, these errors close the connection with a code instead; see [WebSocket Close Codes](#websocket-close-codes).
 
-For `latest`, and for `last_event_id=$`, the WebSocket integration looks up the newest event ID once with `ReplayRail.latest_cursor()` and reads after it, so no event published after the client connects is skipped. Custom stores should implement an async `latest_cursor(channel)` that returns the newest stream ID, or `0-0` for an empty channel. Without it, `latest_cursor()` returns `$`, which a store resolves again on every read, so events published between two reads can be missed.
+For `latest`, and for `last_event_id=$`, the WebSocket integration looks up the newest event ID once with `ReplayRail.latest_cursor()`, before it accepts the connection, and reads after it, so no event published once the client sees the connection open is skipped. Custom stores should implement an async `latest_cursor(channel)` that returns the newest stream ID, or `0-0` for an empty channel. Without it, `latest_cursor()` returns `$`, which a store resolves again on every read, so events published between two reads can be missed.
 
 ## Retention
 

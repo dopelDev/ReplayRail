@@ -36,17 +36,30 @@ class ClientDisconnect(Exception):
 class FakeWebSocket:
     def __init__(self) -> None:
         self.query_params: dict[str, str] = {}
+        self.accept_calls = 0
         self.sent: list[dict[str, Any]] = []
         self.closed: list[tuple[int, str | None]] = []
 
     async def accept(self) -> None:
-        return None
+        self.accept_calls += 1
 
     async def send_json(self, data: Any) -> None:
         self.sent.append(data)
 
     async def close(self, code: int = 1000, reason: str | None = None) -> None:
         self.closed.append((code, reason))
+
+
+class PublishOnAcceptWebSocket(FakeWebSocket):
+    """Publishes an event while the connection is being accepted."""
+
+    def __init__(self, rail: ReplayRail) -> None:
+        super().__init__()
+        self.rail = rail
+
+    async def accept(self) -> None:
+        await super().accept()
+        await self.rail.publish(channel="orders", event_type="order.created", payload={})
 
 
 class ScriptedReceiveWebSocket(FakeWebSocket):
@@ -154,6 +167,11 @@ class FailingReplayStore(MemoryEventStore):
     ) -> list[ReplayEvent]:
         del after, limit
         raise StoreError("replay failed", operation="replay", channel=channel)
+
+
+class FailingLatestCursorStore(MemoryEventStore):
+    async def latest_cursor(self, channel: str) -> str:
+        raise StoreError("latest cursor lookup failed", operation="latest_cursor", channel=channel)
 
 
 class FailingReadStore(MemoryEventStore):
@@ -286,6 +304,32 @@ async def test_store_without_latest_cursor_starts_live_reads_from_dollar() -> No
 
     assert store.read_cursors[0] == "$"
     assert websocket.closed == []
+
+
+@pytest.mark.asyncio
+async def test_event_published_while_accepting_is_delivered() -> None:
+    store = ReadHookStore(MemoryEventStore(), reads=1)
+    rail = make_rail(store)
+    websocket = PublishOnAcceptWebSocket(rail)
+
+    await ReplayRailWebSocket(rail).subscribe(websocket, channel="orders")
+
+    assert [event["type"] for event in websocket.sent] == ["order.created"]
+
+
+@pytest.mark.asyncio
+async def test_store_failure_before_accepting_still_closes_with_1011() -> None:
+    websocket = FakeWebSocket()
+
+    with pytest.raises(WebSocketDeliveryError):
+        await ReplayRailWebSocket(make_rail(FailingLatestCursorStore())).subscribe(
+            websocket,
+            channel="orders",
+        )
+
+    assert websocket.accept_calls == 1
+    assert close_codes(websocket) == [1011]
+    assert_close_reasons_fit(websocket)
 
 
 @pytest.mark.asyncio
