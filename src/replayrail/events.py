@@ -4,7 +4,6 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping
-from collections.abc import Mapping as MappingABC
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -216,7 +215,7 @@ def event_fingerprint(event: NewEvent) -> str:
 
 
 def _validate_required_fields(data: Mapping[str, Any], *, fields: tuple[str, ...]) -> None:
-    if not isinstance(data, MappingABC):
+    if not isinstance(data, Mapping):
         raise SerializationError("event data must be a mapping")
     missing = [field for field in fields if field not in data]
     if missing:
@@ -230,7 +229,7 @@ def _require_str(value: Any, *, field: str) -> str:
 
 
 def _require_mapping(value: Any, *, field: str) -> dict[str, Any]:
-    if not isinstance(value, MappingABC):
+    if not isinstance(value, Mapping):
         raise SerializationError(f"{field} must be a mapping")
     return dict(value)
 
