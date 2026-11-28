@@ -200,11 +200,40 @@ async def redis_event_store() -> AsyncIterator[RedisStreamStore]:
         await store.close()
 
 
-def make_rail(store: Any) -> ReplayRail:
-    return ReplayRail(
-        store,
-        config=ReplayRailConfig(websocket_read_block_ms=10, websocket_batch_size=10),
-    )
+def make_rail(store: Any, **config: Any) -> ReplayRail:
+    settings: dict[str, Any] = {"websocket_read_block_ms": 10, "websocket_batch_size": 10}
+    settings.update(config)
+    return ReplayRail(store, config=ReplayRailConfig(**settings))
+
+
+class PublishBeforeRead(ReadHookStore):
+    """Publishes events right before the given reads and keeps what it published."""
+
+    def __init__(self, inner: Any, *, reads: int, before: dict[int, list[NewEvent]]) -> None:
+        super().__init__(inner, reads=reads)
+        self.before = before
+        self.published: list[ReplayEvent] = []
+
+    async def before_read(self, number: int) -> None:
+        for event in self.before.get(number, []):
+            self.published.append(await self.inner.publish(event))
+
+
+def summary(websocket: FakeWebSocket) -> list[str]:
+    """Each sent message as "event:<id>" or "<control>:<cursor or code>", in order."""
+    lines = []
+    for message in websocket.sent:
+        if "control" in message:
+            detail = message.get("cursor", message.get("code"))
+            lines.append(f"{message['control']}:{detail}")
+        else:
+            lines.append(f"event:{message['id']}")
+    return lines
+
+
+def with_control(websocket: FakeWebSocket) -> FakeWebSocket:
+    websocket.query_params["control"] = "1"
+    return websocket
 
 
 def close_codes(websocket: FakeWebSocket) -> list[int]:
@@ -365,3 +394,203 @@ async def test_client_messages_do_not_end_the_subscription() -> None:
 
     await websocket.incoming.put({"type": "websocket.disconnect", "code": 1000})
     await asyncio.wait_for(subscription, timeout=1)
+
+
+@pytest.mark.asyncio
+async def test_control_messages_are_off_by_default() -> None:
+    inner = MemoryEventStore()
+    first = await inner.publish(order_created())
+    websocket = FakeWebSocket()
+
+    await ReplayRailWebSocket(make_rail(ReadHookStore(inner, reads=1))).subscribe(
+        websocket,
+        channel="orders",
+        last_event_id="0-0",
+    )
+
+    assert summary(websocket) == [f"event:{first.id}"]
+
+
+@pytest.mark.asyncio
+async def test_control_query_parameter_other_than_1_keeps_them_off() -> None:
+    inner = MemoryEventStore()
+    first = await inner.publish(order_created())
+    websocket = FakeWebSocket()
+    websocket.query_params["control"] = "true"
+
+    await ReplayRailWebSocket(make_rail(ReadHookStore(inner, reads=1))).subscribe(
+        websocket,
+        channel="orders",
+        last_event_id="0-0",
+    )
+
+    assert summary(websocket) == [f"event:{first.id}"]
+
+
+@pytest.mark.asyncio
+async def test_replay_complete_follows_a_backlog_larger_than_one_batch() -> None:
+    inner = MemoryEventStore()
+    backlog = [await inner.publish(order_created()) for _ in range(3)]
+    store = PublishBeforeRead(inner, reads=2, before={2: [order_created()]})
+    websocket = with_control(FakeWebSocket())
+
+    rail = make_rail(store, default_replay_limit=2, websocket_batch_size=2)
+    await ReplayRailWebSocket(rail).subscribe(websocket, channel="orders", last_event_id="0-0")
+
+    assert summary(websocket) == [
+        *(f"event:{event.id}" for event in backlog),
+        f"replay_complete:{backlog[-1].id}",
+        f"event:{store.published[0].id}",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_replay_complete_separates_backlog_and_newer_events_in_one_batch() -> None:
+    inner = MemoryEventStore()
+    backlog = [await inner.publish(order_created()) for _ in range(2)]
+    store = PublishBeforeRead(inner, reads=1, before={1: [order_created()]})
+    websocket = with_control(FakeWebSocket())
+
+    rail = make_rail(store, default_replay_limit=1, websocket_batch_size=2)
+    await ReplayRailWebSocket(rail).subscribe(websocket, channel="orders", last_event_id="0-0")
+
+    assert summary(websocket) == [
+        f"event:{backlog[0].id}",
+        f"event:{backlog[1].id}",
+        f"replay_complete:{backlog[1].id}",
+        f"event:{store.published[0].id}",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_replay_complete_comes_first_on_a_live_start() -> None:
+    inner = MemoryEventStore()
+    existing = await inner.publish(order_created())
+    store = PublishBeforeRead(inner, reads=1, before={1: [order_created()]})
+    websocket = with_control(FakeWebSocket())
+
+    await ReplayRailWebSocket(make_rail(store)).subscribe(websocket, channel="orders")
+
+    assert summary(websocket) == [
+        f"replay_complete:{existing.id}",
+        f"event:{store.published[0].id}",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_replay_complete_on_an_empty_channel_with_an_earliest_start() -> None:
+    websocket = with_control(FakeWebSocket())
+    store = ReadHookStore(MemoryEventStore(), reads=1)
+
+    rail = make_rail(store, default_start_position="earliest")
+    await ReplayRailWebSocket(rail).subscribe(websocket, channel="orders")
+
+    assert summary(websocket) == ["replay_complete:0-0"]
+
+
+@pytest.mark.asyncio
+async def test_replay_complete_when_last_event_id_is_already_the_newest() -> None:
+    inner = MemoryEventStore()
+    newest = await inner.publish(order_created())
+    websocket = with_control(FakeWebSocket())
+
+    await ReplayRailWebSocket(make_rail(ReadHookStore(inner, reads=1))).subscribe(
+        websocket,
+        channel="orders",
+        last_event_id=newest.id,
+    )
+
+    assert summary(websocket) == [f"replay_complete:{newest.id}"]
+
+
+@pytest.mark.asyncio
+async def test_replay_complete_cursor_is_null_on_a_live_start_without_latest_cursor() -> None:
+    websocket = with_control(FakeWebSocket())
+    store = WithoutLatestCursor(MemoryEventStore(), reads=1)
+
+    await ReplayRailWebSocket(make_rail(store)).subscribe(websocket, channel="orders")
+
+    assert summary(websocket) == ["replay_complete:None"]
+
+
+@pytest.mark.asyncio
+async def test_closing_precedes_a_4400_close() -> None:
+    websocket = with_control(FakeWebSocket())
+
+    await ReplayRailWebSocket(make_rail(MemoryEventStore())).subscribe(
+        websocket,
+        channel="orders",
+        last_event_id="not-a-cursor",
+    )
+
+    assert websocket.sent == [{"control": "closing", "code": 4400, "reason": "invalid_cursor"}]
+    assert websocket.closed == [(4400, "invalid_cursor")]
+
+
+@pytest.mark.asyncio
+async def test_closing_precedes_a_4410_close_without_replay_complete() -> None:
+    inner = MemoryEventStore()
+    first = await inner.publish(order_created(), maxlen=2)
+    for _ in range(2):
+        await inner.publish(order_created(), maxlen=2)
+    websocket = with_control(FakeWebSocket())
+
+    await ReplayRailWebSocket(make_rail(inner)).subscribe(
+        websocket,
+        channel="orders",
+        last_event_id=first.id,
+    )
+
+    assert summary(websocket) == ["closing:4410"]
+    assert websocket.closed == [(4410, "replay_window_expired")]
+
+
+@pytest.mark.asyncio
+async def test_closing_precedes_a_1011_close() -> None:
+    websocket = with_control(FakeWebSocket())
+
+    with pytest.raises(WebSocketDeliveryError):
+        await ReplayRailWebSocket(make_rail(FailingReplayStore())).subscribe(
+            websocket,
+            channel="orders",
+            last_event_id="0-0",
+        )
+
+    assert websocket.sent == [{"control": "closing", "code": 1011, "reason": "store_error"}]
+    assert websocket.closed == [(1011, "store_error")]
+
+
+@pytest.mark.asyncio
+async def test_no_closing_message_without_control_messages() -> None:
+    websocket = FakeWebSocket()
+
+    await ReplayRailWebSocket(make_rail(MemoryEventStore())).subscribe(
+        websocket,
+        channel="orders",
+        last_event_id="not-a-cursor",
+    )
+
+    assert websocket.sent == []
+    assert websocket.closed == [(4400, "invalid_cursor")]
+
+
+@pytest.mark.asyncio
+async def test_control_messages_argument_overrides_the_query_parameter() -> None:
+    inner = MemoryEventStore()
+    existing = await inner.publish(order_created())
+
+    forced_off = with_control(FakeWebSocket())
+    await ReplayRailWebSocket(make_rail(ReadHookStore(inner, reads=1))).subscribe(
+        forced_off,
+        channel="orders",
+        control_messages=False,
+    )
+    forced_on = FakeWebSocket()
+    await ReplayRailWebSocket(make_rail(ReadHookStore(inner, reads=1))).subscribe(
+        forced_on,
+        channel="orders",
+        control_messages=True,
+    )
+
+    assert summary(forced_off) == []
+    assert summary(forced_on) == [f"replay_complete:{existing.id}"]

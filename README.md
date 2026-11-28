@@ -166,6 +166,28 @@ function connect() {
 connect();
 ```
 
+## WebSocket Control Messages
+
+A client can ask for control messages by connecting with `?control=1`. The application can also force the choice with `subscribe(..., control_messages=True)` or `False`. Without them, the connection carries only events, as before.
+
+A control message is a JSON object with a `control` key, which no event has:
+
+- `{"control": "replay_complete", "cursor": "1719367320123-0"}` arrives once. It comes after every event that was in the channel when the client connected, and before any newer event. On a live start it arrives right after the connection opens. `cursor` is the position reached; on a live start with a store that cannot look up the newest event, it is `null`.
+- `{"control": "closing", "code": 4410, "reason": "replay_window_expired"}` arrives right before ReplayRail closes the connection, with the same code and reason as the close frame.
+
+```js
+socket.onmessage = (message) => {
+  const data = JSON.parse(message.data);
+  if (data.control === "replay_complete") {
+    // The client has caught up: switch the UI from "syncing" to "live".
+  } else if (data.control === undefined) {
+    // An event.
+  }
+};
+```
+
+See [docs/design/websocket-protocol.md](docs/design/websocket-protocol.md) for the exact rules.
+
 ## Event Envelope
 
 ```json
@@ -280,6 +302,7 @@ You can use `redis.asyncio` directly. ReplayRail adds reusable application seman
 - FastAPI / Starlette WebSocket integration.
 - Cursor-based recovery with `last_event_id`.
 - WebSocket close codes for invalid requests (4400), expired cursors (4410) and server errors (1011).
+- Opt-in WebSocket control messages: `replay_complete` and `closing`.
 - `ReplayRail.latest_cursor()` for live reads that do not skip events.
 - Basic stream retention through `maxlen`.
 - JSON serialization.

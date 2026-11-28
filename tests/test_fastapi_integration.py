@@ -201,3 +201,18 @@ def test_expired_last_event_id_closes_with_4410() -> None:
         websocket.receive_json()
 
     assert_closed_with(exc_info, 4410)
+
+
+def test_control_messages_over_a_websocket_session() -> None:
+    client = testclient.TestClient(create_app())
+
+    with client.websocket_connect("/ws/orders?control=1") as websocket:
+        first = websocket.receive_json()
+        response = client.post(
+            "/events/orders",
+            json={"type": "order.created", "payload": {"order_id": "ord_123"}},
+        )
+        event = websocket.receive_json()
+
+    assert first == {"control": "replay_complete", "cursor": "0-0"}
+    assert event["id"] == response.json()["id"]

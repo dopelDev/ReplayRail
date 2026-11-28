@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from replayrail.errors import (
@@ -12,7 +13,13 @@ from replayrail.errors import (
     StoreError,
     WebSocketDeliveryError,
 )
-from replayrail.events import ReplayEvent, replay_event_to_dict, validate_channel
+from replayrail.events import (
+    ReplayEvent,
+    replay_event_to_dict,
+    stream_id_gt,
+    stream_id_lt,
+    validate_channel,
+)
 from replayrail.rail import ReplayRail
 
 # Close code for an invalid channel or cursor: the client should fix the request
@@ -47,6 +54,7 @@ class ReplayRailWebSocket:
         channel: str,
         last_event_id: str | None = None,
         auto_accept: bool = True,
+        control_messages: bool | None = None,
     ) -> None:
         """Send replayed and live events for ``channel`` until the client disconnects.
 
@@ -60,66 +68,87 @@ class ReplayRailWebSocket:
         server can log them. The connection is accepted before it is closed, so the client
         always receives the code.
 
+        Control messages are sent when ``control_messages`` is true or, when it is None,
+        when the client connects with the query parameter ``control=1``. The client then
+        also receives ``{"control": "replay_complete", "cursor": ...}`` once it has caught
+        up with the history that existed when it connected, and ``{"control": "closing",
+        "code": ..., "reason": ...}`` before a close. See docs/design/websocket-protocol.md.
+
         If the WebSocket has ``receive()``, as Starlette and FastAPI WebSockets do, it is
         watched for the client's disconnect, so delivery stops as soon as the client goes
         away, even on an idle channel. Messages from the client are ignored.
         """
         explicit_cursor = last_event_id or websocket.query_params.get("last_event_id")
+        controls = (
+            control_messages
+            if control_messages is not None
+            else websocket.query_params.get("control") == "1"
+        )
         accepted = not auto_accept
+
+        async def close(code: int, reason: str) -> None:
+            await _close(websocket, code, reason, accept=not accepted, notify=controls)
+
         try:
-            live_cursor = await self._live_start_cursor(channel, explicit_cursor)
+            start = await self._resolve_start(channel, explicit_cursor, controls)
             if not accepted:
                 if not await _accept(websocket):
                     return
                 accepted = True
-            await self._deliver_until_disconnect(websocket, channel, explicit_cursor, live_cursor)
+            await self._deliver_until_disconnect(websocket, channel, start)
         except InvalidChannelError:
-            await _close(websocket, CLOSE_INVALID_REQUEST, "invalid_channel", accept=not accepted)
+            await close(CLOSE_INVALID_REQUEST, "invalid_channel")
         except InvalidCursorError:
-            await _close(websocket, CLOSE_INVALID_REQUEST, "invalid_cursor", accept=not accepted)
+            await close(CLOSE_INVALID_REQUEST, "invalid_cursor")
         except ReplayWindowExpiredError:
-            await _close(
-                websocket,
-                CLOSE_REPLAY_WINDOW_EXPIRED,
-                "replay_window_expired",
-                accept=not accepted,
-            )
+            await close(CLOSE_REPLAY_WINDOW_EXPIRED, "replay_window_expired")
         except Exception as exc:
             if _is_disconnect_error(exc):
                 return
             if isinstance(exc, WebSocketDeliveryError):
                 # Accepting failed, so there is no open connection to close.
                 raise
-            reason = "store_error" if isinstance(exc, StoreError) else "internal_error"
-            await _close(websocket, CLOSE_INTERNAL_ERROR, reason, accept=not accepted)
+            await close(
+                CLOSE_INTERNAL_ERROR,
+                "store_error" if isinstance(exc, StoreError) else "internal_error",
+            )
             raise WebSocketDeliveryError(f"websocket delivery failed: {exc}") from exc
 
-    async def _live_start_cursor(self, channel: str, last_event_id: str | None) -> str | None:
-        """Return the cursor a live start reads after, or None to start with a replay."""
+    async def _resolve_start(
+        self,
+        channel: str,
+        last_event_id: str | None,
+        control_messages: bool,
+    ) -> _Start:
+        """Work out where the subscription starts. Runs before the connection is accepted."""
+        validate_channel(channel)
         if last_event_id == "$" or (
             not last_event_id and self._rail.config.default_start_position == "latest"
         ):
             # Redis documents "$" for the first XREAD only, so resolve it once to a
             # concrete ID that every later read continues from.
-            return await self._rail.latest_cursor(channel)
-        return None
+            live_cursor = await self._rail.latest_cursor(channel)
+            return _Start(last_event_id, live_cursor, control_messages, target=None)
+
+        target = None
+        if control_messages:
+            newest = await self._rail.latest_cursor(channel)
+            target = None if newest == "$" else newest
+        return _Start(last_event_id, None, control_messages, target)
 
     async def _deliver_until_disconnect(
         self,
         websocket: WebSocketLike,
         channel: str,
-        last_event_id: str | None,
-        live_cursor: str | None,
+        start: _Start,
     ) -> None:
         receive = getattr(websocket, "receive", None)
         if receive is None:
             # Without receive(), a disconnect is only noticed when a send fails.
-            await self._deliver(websocket, channel, last_event_id, live_cursor)
+            await self._deliver(websocket, channel, start)
             return
 
-        delivery = asyncio.ensure_future(
-            self._deliver(websocket, channel, last_event_id, live_cursor),
-        )
+        delivery = asyncio.ensure_future(self._deliver(websocket, channel, start))
         disconnect = asyncio.ensure_future(_wait_for_disconnect(receive))
         try:
             await asyncio.wait((delivery, disconnect), return_when=asyncio.FIRST_COMPLETED)
@@ -131,18 +160,25 @@ class ReplayRailWebSocket:
             # Delivery ended first, so it raised: let subscribe() map the error.
             delivery.result()
 
-    async def _deliver(
-        self,
-        websocket: WebSocketLike,
-        channel: str,
-        last_event_id: str | None,
-        live_cursor: str | None,
-    ) -> None:
-        validate_channel(channel)
-        if live_cursor is None:
-            cursor = await self._send_initial_events(websocket, channel, last_event_id)
+    async def _deliver(self, websocket: WebSocketLike, channel: str, start: _Start) -> None:
+        completion: _ReplayCompletion | None = None
+        if start.live_cursor is not None:
+            cursor = start.live_cursor
+            if start.control_messages:
+                # A live start has no history to catch up with.
+                await _ReplayCompletion(None).send(websocket, None if cursor == "$" else cursor)
         else:
-            cursor = live_cursor
+            if start.control_messages:
+                completion = _ReplayCompletion(start.target)
+            cursor = await self._send_initial_events(
+                websocket,
+                channel,
+                start.last_event_id,
+                completion,
+            )
+            if completion is not None and completion.target is None:
+                # Without a target, the end of the initial replay is the best estimate.
+                await completion.send(websocket, cursor)
 
         while True:
             events = await self._rail.read(
@@ -151,20 +187,39 @@ class ReplayRailWebSocket:
                 block_ms=self._rail.config.websocket_read_block_ms,
                 limit=self._rail.config.websocket_batch_size,
             )
-            cursor = await self._send_events(websocket, events, fallback_cursor=cursor)
+            if completion is not None and not events:
+                # Nothing is left to read, so the client has caught up.
+                await completion.send(websocket, cursor)
+            cursor = await self._send_events(
+                websocket,
+                events,
+                fallback_cursor=cursor,
+                completion=completion,
+            )
 
     async def _send_initial_events(
         self,
         websocket: WebSocketLike,
         channel: str,
         last_event_id: str | None,
+        completion: _ReplayCompletion | None,
     ) -> str:
         if last_event_id:
             events = await self._rail.replay(channel, after=last_event_id)
-            return await self._send_events(websocket, events, fallback_cursor=last_event_id)
+            return await self._send_events(
+                websocket,
+                events,
+                fallback_cursor=last_event_id,
+                completion=completion,
+            )
 
         events = await self._rail.replay(channel, after=None)
-        return await self._send_events(websocket, events, fallback_cursor="0-0")
+        return await self._send_events(
+            websocket,
+            events,
+            fallback_cursor="0-0",
+            completion=completion,
+        )
 
     async def _send_events(
         self,
@@ -172,12 +227,52 @@ class ReplayRailWebSocket:
         events: list[ReplayEvent],
         *,
         fallback_cursor: str,
+        completion: _ReplayCompletion | None,
     ) -> str:
         cursor = fallback_cursor
         for event in events:
+            if completion is not None and completion.due_before(event.id):
+                await completion.send(websocket, cursor)
             await websocket.send_json(event_to_dict(event))
             cursor = event.id
+        if completion is not None and completion.reached(cursor):
+            await completion.send(websocket, cursor)
         return cursor
+
+
+@dataclass(slots=True)
+class _Start:
+    """Where a subscription starts, resolved before the connection is accepted."""
+
+    last_event_id: str | None
+    # The cursor a live start reads after, or None for a start with a replay.
+    live_cursor: str | None
+    control_messages: bool
+    # For a replay start with control messages: the newest event ID when the subscription
+    # started, or None when the store cannot tell.
+    target: str | None
+
+
+class _ReplayCompletion:
+    """Send replay_complete once, where docs/design/websocket-protocol.md places it."""
+
+    def __init__(self, target: str | None) -> None:
+        self.target = target
+        self.sent = False
+
+    def due_before(self, event_id: str) -> bool:
+        """True if ``event_id`` is the first event published after the subscription began."""
+        return not self.sent and self.target is not None and stream_id_gt(event_id, self.target)
+
+    def reached(self, cursor: str) -> bool:
+        """True if the client has received every event up to the target."""
+        return not self.sent and self.target is not None and not stream_id_lt(cursor, self.target)
+
+    async def send(self, websocket: WebSocketLike, cursor: str | None) -> None:
+        if self.sent:
+            return
+        self.sent = True
+        await websocket.send_json({"control": "replay_complete", "cursor": cursor})
 
 
 def event_to_dict(event: ReplayEvent) -> dict[str, Any]:
@@ -208,13 +303,24 @@ async def _accept(websocket: WebSocketLike) -> bool:
     return True
 
 
-async def _close(websocket: WebSocketLike, code: int, reason: str, *, accept: bool) -> None:
+async def _close(
+    websocket: WebSocketLike,
+    code: int,
+    reason: str,
+    *,
+    accept: bool,
+    notify: bool,
+) -> None:
     # A connection that is not accepted yet is accepted first, so the client receives the
-    # code instead of a failed handshake. The client may already be gone, so this is best
-    # effort.
+    # code instead of a failed handshake. With ``notify``, a closing control message
+    # repeats the code and reason first. The client may already be gone, so all of this is
+    # best effort.
     with suppress(Exception):
         if accept:
             await websocket.accept()
+        if notify:
+            with suppress(Exception):
+                await websocket.send_json({"control": "closing", "code": code, "reason": reason})
         await websocket.close(code=code, reason=reason)
 
 
