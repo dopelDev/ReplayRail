@@ -21,21 +21,44 @@ jobs:
         python-version:
           # requires-python is >=3.14; add newer versions here as they are supported.
           - "3.14"
+    env:
+      PYTHON_VERSION: ${{ matrix.python-version }}
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Build test image
-        env:
-          PYTHON_VERSION: ${{ matrix.python-version }}
         run: docker compose build test
 
-      - name: Run test gate
-        env:
-          PYTHON_VERSION: ${{ matrix.python-version }}
-        run: docker compose run --rm test
+      # Every check runs in this one container, so the wheel that "Build package" makes
+      # is the one the last check tests. scripts/gate.sh defines the checks.
+      - name: Start Redis, PostgreSQL and the test container
+        run: docker compose run --detach --name replayrail-gate test sleep infinity
+
+      - name: pytest
+        run: docker exec replayrail-gate sh scripts/gate.sh pytest
+
+      - name: ruff check
+        run: docker exec replayrail-gate sh scripts/gate.sh ruff
+
+      - name: ruff format --check
+        run: docker exec replayrail-gate sh scripts/gate.sh format
+
+      - name: mypy
+        run: docker exec replayrail-gate sh scripts/gate.sh mypy
+
+      - name: Build package
+        run: docker exec replayrail-gate sh scripts/gate.sh build
+
+      - name: twine check
+        run: docker exec replayrail-gate sh scripts/gate.sh twine
+
+      - name: pytest against the built wheel
+        run: docker exec replayrail-gate sh scripts/gate.sh wheel
 
       - name: Stop services
         if: always()
-        run: docker compose down
+        run: |
+          docker rm --force replayrail-gate || true
+          docker compose down

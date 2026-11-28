@@ -31,7 +31,7 @@ docker compose run --rm test
 docker compose down
 ```
 
-The test image installs the development dependencies with the versions pinned in `constraints-dev.txt`, and builds with the backend versions pinned in `constraints-build.txt`. Compose starts Redis and PostgreSQL for the tests; PostgreSQL keeps its data in memory, so the gate leaves no volume behind. The test service runs:
+The test image installs the development dependencies with the versions pinned in `constraints-dev.txt`, and builds with the backend versions pinned in `constraints-build.txt`. Compose starts Redis and PostgreSQL for the tests; PostgreSQL keeps its data in memory, so the gate leaves no volume behind. The test service runs `scripts/gate.sh`, whose checks are:
 
 ```bash
 pytest -p no:cacheprovider
@@ -41,6 +41,8 @@ mypy src/replayrail
 python -m build --dependency-constraints-txt constraints-build.txt
 twine check dist/*
 ```
+
+The last check runs the test suite again, against the built wheel installed in a temporary virtual environment, with the packages of the image and no downloads. Both CI workflows run each check as a separate step in one test container.
 
 ## Refreshing The Locks
 

@@ -425,7 +425,7 @@ docker compose run --rm test
 docker compose down
 ```
 
-The test service uses Python 3.14 by default, installs `.[redis,fastapi,postgres,dev]` with the versions pinned in `constraints-dev.txt`, builds with the backend versions pinned in `constraints-build.txt`, runs Redis and PostgreSQL through Compose, sets `REDIS_URL=redis://redis:6379` and `POSTGRES_URL=postgresql://postgres@postgres:5432/replayrail`, and executes:
+The test service uses Python 3.14 by default, installs `.[redis,fastapi,postgres,dev]` with the versions pinned in `constraints-dev.txt`, builds with the backend versions pinned in `constraints-build.txt`, runs Redis and PostgreSQL through Compose, sets `REDIS_URL=redis://redis:6379` and `POSTGRES_URL=postgresql://postgres@postgres:5432/replayrail`, and runs every check of `scripts/gate.sh`, in this order:
 
 ```bash
 pytest -p no:cacheprovider
@@ -435,6 +435,8 @@ mypy src/replayrail
 python -m build --dependency-constraints-txt constraints-build.txt
 twine check dist/*
 ```
+
+The last check runs the test suite again, against the built wheel installed in a temporary virtual environment instead of the source tree. `sh scripts/gate.sh pytest mypy` inside the test container runs only the named checks. The CI workflows run each check as its own step.
 
 `pyproject.toml` only sets a minimum `hatchling` version in `[build-system]`, so other builders can use newer ones.
 

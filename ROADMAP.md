@@ -45,8 +45,11 @@ No new features until the cursor issues of step 6 are closed.
 
 ### 5. Testing The Built Package
 
+Done in 0.3.2.
+
 - Both CIs, Gitea and GitHub, run the test suite against the built wheel, installed in a temporary virtual environment, instead of against `src/`.
-- `actions/checkout` and `actions/setup-python` move to versions that run on Node.js 24, once the Gitea runner is known to support it.
+- Each check of the gate (`scripts/gate.sh`) is its own CI step.
+- `actions/checkout` and `actions/setup-python` move to v7, which runs on Node.js 24. If the Gitea runner cannot run checkout v7, Gitea goes back to v4.
 
 ### 6. Cursor Consistency (P0)
 

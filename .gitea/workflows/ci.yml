@@ -6,8 +6,10 @@
 # work on GitHub. GitHub ignores .gitea/ and keeps using .github/workflows.
 #
 # The runners give each job the Docker and Compose of its own VM
-# (runs-on: ubuntu-latest), so the job runs the same Docker gate as RELEASE.md:
-# pytest, ruff, mypy, python -m build and twine check, with Redis from Compose.
+# (runs-on: ubuntu-latest), so the job runs the same Docker gate as RELEASE.md,
+# with Redis and PostgreSQL from Compose. Each check of scripts/gate.sh is its
+# own step: pytest, ruff, mypy, python -m build, twine check, and pytest again
+# against the built wheel.
 name: CI
 
 on:
@@ -35,8 +37,10 @@ jobs:
       PYTHON_VERSION: ${{ matrix.python-version }}
 
     steps:
+      # checkout v7 runs on Node.js 24. If this runner cannot run it, this step
+      # fails, and v4 is the fallback for Gitea.
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Show checked-out commit and Docker versions
         run: |
@@ -49,7 +53,9 @@ jobs:
           # Matrix jobs can share a runner VM. A project name per run and Python
           # version keeps their containers, networks and images apart. Compose
           # project names cannot contain dots, so 3.14 becomes 314.
-          echo "COMPOSE_PROJECT_NAME=replayrail-${GITHUB_RUN_ID}-py${PYTHON_VERSION//./}" >> "$GITHUB_ENV"
+          project="replayrail-${GITHUB_RUN_ID}-py${PYTHON_VERSION//./}"
+          echo "COMPOSE_PROJECT_NAME=${project}" >> "$GITHUB_ENV"
+          echo "GATE_CONTAINER=${project}-gate" >> "$GITHUB_ENV"
           # docker-compose.yml publishes Redis on host port 6379 for local
           # development. The test service reaches Redis as redis:6379 on the
           # Compose network, so CI drops the published port to avoid clashes.
@@ -65,9 +71,34 @@ jobs:
       - name: Build test image
         run: docker compose build test
 
-      - name: Run test gate
-        run: docker compose run --rm test
+      # Every check runs in this one container, so the wheel that "Build package" makes
+      # is the one the last check tests. scripts/gate.sh defines the checks.
+      - name: Start Redis, PostgreSQL and the test container
+        run: docker compose run --detach --name "$GATE_CONTAINER" test sleep infinity
+
+      - name: pytest
+        run: docker exec "$GATE_CONTAINER" sh scripts/gate.sh pytest
+
+      - name: ruff check
+        run: docker exec "$GATE_CONTAINER" sh scripts/gate.sh ruff
+
+      - name: ruff format --check
+        run: docker exec "$GATE_CONTAINER" sh scripts/gate.sh format
+
+      - name: mypy
+        run: docker exec "$GATE_CONTAINER" sh scripts/gate.sh mypy
+
+      - name: Build package
+        run: docker exec "$GATE_CONTAINER" sh scripts/gate.sh build
+
+      - name: twine check
+        run: docker exec "$GATE_CONTAINER" sh scripts/gate.sh twine
+
+      - name: pytest against the built wheel
+        run: docker exec "$GATE_CONTAINER" sh scripts/gate.sh wheel
 
       - name: Stop services and remove this job's containers, volumes and image
         if: always()
-        run: docker compose down --volumes --remove-orphans --rmi local
+        run: |
+          docker rm --force "$GATE_CONTAINER" || true
+          docker compose down --volumes --remove-orphans --rmi local
