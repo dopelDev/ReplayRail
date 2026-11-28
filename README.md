@@ -320,17 +320,15 @@ twine check dist/*
 - outbox tables;
 - migrations;
 - background outbox workers;
-- advanced client ACK protocol;
+- advanced client ACK protocol, delivery tracking, retries, or dead-letter streams;
 - Redis consumer groups;
 - distributed fanout optimization;
-- dashboards;
-- metrics/exporters;
-- Kafka/NATS/PostgreSQL backends;
 - long-term compliance archive;
 - complex auth framework;
-- frontend SDK;
 - admin UI;
 - CLI.
+
+Metrics hooks and exporters, dashboards, a per-channel fanout manager, more backends (PostgreSQL, NATS JetStream, Kafka/Redpanda) and a frontend client are planned; see `ROADMAP.md` in the repository.
 
 ## Known Limitation
 
