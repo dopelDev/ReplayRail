@@ -1,6 +1,6 @@
 # Design: PostgreSQL Store
 
-Status: approved on 2026-11-28, not implemented yet. This is step 4 of `ROADMAP.md`.
+Status: approved on 2026-11-28. The contract test suite is implemented in 0.2.30; the PostgreSQL store is not implemented yet. This is step 4 of `ROADMAP.md`.
 
 ## Goals
 
@@ -79,8 +79,9 @@ Idempotency follows the memory and Redis stores. A duplicate `event_id` with the
   - retention and `ReplayWindowExpiredError`;
   - audit fields and `event_id`;
   - idempotency;
-  - the healthcheck and a closed store.
+  - the healthcheck, and closing the store while a read waits.
 - The shared behaviors move into the suite. Tests of store-specific details stay in each store's test file.
+- What a store does once `close()` has returned is store-specific. The memory store raises `StoreError`, while the Redis store keeps working because redis-py reconnects (checked with redis-py 8.2.0 on 2026-11-28).
 
 ## Gate And CI
 

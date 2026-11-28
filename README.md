@@ -114,6 +114,8 @@ For `latest`, and for `last_event_id=$`, the WebSocket integration looks up the 
 
 Each live WebSocket read waits up to `ReplayRailConfig.websocket_read_block_ms` for new events (5000 by default); `0` waits until an event arrives. Custom stores should give the `block_ms` argument of `read()` the meaning Redis `XREAD` gives it: `None` returns at once, `0` waits until an event arrives, and a positive value waits at most that many milliseconds.
 
+The repository's `tests/test_store_contract.py` checks the behaviors that every store shares against the memory and Redis stores. To check a custom store, add a factory for it to the suite's `new_store` fixture.
+
 ## Retention
 
 `ReplayRailConfig.max_stream_length` is passed to stores as the stream `maxlen` retention setting. The Redis backend forwards it to `XADD`; the memory backend applies the same observable trimming behavior for tests and local development.
