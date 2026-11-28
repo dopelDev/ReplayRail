@@ -2,6 +2,22 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.30 - 2026-11-28
+
+### Added
+
+- A contract test suite, `tests/test_store_contract.py`, that runs against every store:
+  the memory store always, and Redis when `REDIS_URL` is set. It covers publish and
+  replay order, cursors and limits, the meaning of `block_ms` in `read()`,
+  `latest_cursor()`, retention, audit fields, idempotency and the healthcheck. The
+  README explains how to check a custom store with it.
+
+### Changed
+
+- The tests that the memory and Redis stores shared now live in the contract suite, and
+  each store's own test file keeps only its specific details. The Redis idempotency
+  script now also runs against a real Redis.
+
 ## 0.2.29 - 2026-11-28
 
 ### Added
