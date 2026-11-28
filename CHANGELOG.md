@@ -2,6 +2,19 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.3.2 - 2026-11-28
+
+### Changed
+
+- The Docker gate runs `scripts/gate.sh`. Its last check runs the test suite again,
+  against the built wheel installed in a temporary virtual environment, so a module
+  missing from the package fails the gate. That environment reuses the packages of the
+  image, so the check downloads nothing.
+- The Gitea and GitHub CI workflows run each check of the gate as its own step: pytest,
+  ruff check, ruff format --check, mypy, the build, twine check and the wheel test.
+- The workflows use `actions/checkout` v7 and, for publishing, `actions/setup-python`
+  v7, which run on Node.js 24.
+
 ## 0.3.1 - 2026-11-28
 
 ### Added
