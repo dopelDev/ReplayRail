@@ -2,6 +2,15 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.15 - 2026-11-28
+
+### Changed
+
+- The test suite treats `DeprecationWarning` as an error, so a new deprecation fails the
+  gate instead of piling up.
+- `RELEASE.md` explains when and how to refresh `constraints-dev.txt` and
+  `constraints-build.txt`.
+
 ## 0.2.14 - 2026-11-28
 
 ### Changed
