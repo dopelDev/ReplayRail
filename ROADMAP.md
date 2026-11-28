@@ -18,6 +18,8 @@ Done in 0.2.21 and 0.2.22. Design: `docs/design/websocket-protocol.md`.
 
 ### 2. Observability Hooks
 
+Design: `docs/design/observability.md`.
+
 - Hooks for publishing, replay, delivery, errors and subscriber lag.
 - This step comes before fanout because it provides the measurements for it.
 
