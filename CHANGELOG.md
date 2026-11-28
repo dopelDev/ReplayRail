@@ -2,6 +2,15 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.5 - 2026-11-28
+
+### Fixed
+
+- `CHANGELOG.md` dates 0.2.0 with its PyPI release (2026-07-09) and restores the 0.1.2
+  entry (2026-07-03), which the 0.2.0 release had replaced.
+- The README no longer says the audit-context limitation applies "in v0.1", and its list
+  of gate commands includes `twine check dist/*`.
+
 ## 0.2.4 - 2026-11-28
 
 ### Changed
