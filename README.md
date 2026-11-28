@@ -6,6 +6,8 @@ ReplayRail is a Python library for building WebSocket systems where realtime eve
 
 ## Installation
 
+ReplayRail requires Python 3.14 or later.
+
 ```bash
 pip install replayrail
 pip install "replayrail[redis,fastapi]"
@@ -244,7 +246,7 @@ docker compose run --rm test
 docker compose down
 ```
 
-The test service installs `.[redis,fastapi,dev]`, runs Redis through Compose, sets `REDIS_URL=redis://redis:6379`, and executes:
+The test service uses Python 3.14 by default, installs `.[redis,fastapi,dev]` with the versions pinned in `constraints-dev.txt`, runs Redis through Compose, sets `REDIS_URL=redis://redis:6379`, and executes:
 
 ```bash
 pytest -p no:cacheprovider

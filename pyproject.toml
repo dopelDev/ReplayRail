@@ -3,7 +3,7 @@ name = "replayrail"
 version = "0.2.0"
 description = "Durable, replayable and auditable realtime events for Python WebSockets, powered by Redis Streams."
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.14"
 license = { text = "MIT" }
 authors = [
   { name = "ReplayRail contributors" }
@@ -24,9 +24,6 @@ classifiers = [
   "License :: OSI Approved :: MIT License",
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.11",
-  "Programming Language :: Python :: 3.12",
-  "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
   "Framework :: FastAPI",
   "Topic :: Software Development :: Libraries :: Python Modules"
@@ -41,15 +38,17 @@ Issues = "https://github.com/dopelDev/ReplayRail/issues"
 [project.optional-dependencies]
 redis = ["redis>=5"]
 fastapi = ["fastapi>=0.100", "starlette>=0.27"]
+# Exact versions that passed the Docker gate on Python 3.14 (2026-11-27).
+# constraints-dev.txt pins their transitive dependencies for the gate as well.
 dev = [
-  "build",
-  "pytest",
-  "pytest-asyncio",
-  "ruff",
-  "mypy",
-  "httpx",
-  "twine",
-  "uvicorn"
+  "build==1.6.1",
+  "pytest==9.2.0",
+  "pytest-asyncio==1.5.0",
+  "ruff==0.17.6",
+  "mypy==2.4.1",
+  "httpx==0.29.0",
+  "twine==7.0.0",
+  "uvicorn==0.54.0"
 ]
 
 [build-system]
@@ -63,7 +62,7 @@ packages = ["src/replayrail"]
 line-length = 100
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.14"
 strict = true
 
 [tool.pytest.ini_options]

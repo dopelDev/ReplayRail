@@ -29,9 +29,7 @@ jobs:
       fail-fast: false
       matrix:
         python-version:
-          - "3.11"
-          - "3.12"
-          - "3.13"
+          # requires-python is >=3.14; add newer versions here as they are supported.
           - "3.14"
     env:
       PYTHON_VERSION: ${{ matrix.python-version }}
@@ -50,7 +48,7 @@ jobs:
         run: |
           # Matrix jobs can share a runner VM. A project name per run and Python
           # version keeps their containers, networks and images apart. Compose
-          # project names cannot contain dots, so 3.11 becomes 311.
+          # project names cannot contain dots, so 3.14 becomes 314.
           echo "COMPOSE_PROJECT_NAME=replayrail-${GITHUB_RUN_ID}-py${PYTHON_VERSION//./}" >> "$GITHUB_ENV"
           # docker-compose.yml publishes Redis on host port 6379 for local
           # development. The test service reaches Redis as redis:6379 on the

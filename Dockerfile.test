@@ -1,4 +1,4 @@
-ARG PYTHON_VERSION=3.11
+ARG PYTHON_VERSION=3.14
 FROM python:${PYTHON_VERSION}-slim
 
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
@@ -7,11 +7,12 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
 
 WORKDIR /workspace
 
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md constraints-dev.txt ./
 COPY src ./src
 
-RUN python -m pip install --upgrade pip \
-    && python -m pip install -e ".[redis,fastapi,dev]"
+# constraints-dev.txt pins every package to the versions the gate last passed with.
+RUN python -m pip install pip==26.3 \
+    && python -m pip install -c constraints-dev.txt -e ".[redis,fastapi,dev]"
 
 COPY . .
 
