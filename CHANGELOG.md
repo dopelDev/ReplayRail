@@ -2,6 +2,13 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.16 - 2026-11-28
+
+### Changed
+
+- The README section titles and the limitation note no longer name a version ("Included",
+  "Intentionally Not Included").
+
 ## 0.2.15 - 2026-11-28
 
 ### Changed
