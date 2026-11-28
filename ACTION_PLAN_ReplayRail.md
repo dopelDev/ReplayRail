@@ -267,6 +267,7 @@ from replayrail.integrations.fastapi import ReplayRailWebSocket
 app = FastAPI()
 ws = ReplayRailWebSocket(rail)
 
+
 @app.websocket("/ws/{channel}")
 async def websocket_endpoint(websocket: WebSocket, channel: str):
     await ws.subscribe(websocket, channel=channel)
@@ -310,6 +311,7 @@ from typing import Any, Mapping
 
 JsonMapping = Mapping[str, Any]
 
+
 @dataclass(slots=True, frozen=True)
 class NewEvent:
     channel: str
@@ -318,6 +320,7 @@ class NewEvent:
     actor: JsonMapping | None = None
     metadata: JsonMapping = field(default_factory=dict)
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+
 
 @dataclass(slots=True, frozen=True)
 class ReplayEvent:
@@ -358,12 +361,26 @@ Recommended errors:
 
 ```python
 class ReplayRailError(Exception): ...
+
+
 class InvalidChannelError(ReplayRailError): ...
+
+
 class InvalidEventTypeError(ReplayRailError): ...
+
+
 class InvalidCursorError(ReplayRailError): ...
+
+
 class SerializationError(ReplayRailError): ...
+
+
 class StoreError(ReplayRailError): ...
+
+
 class ReplayWindowExpiredError(ReplayRailError): ...
+
+
 class WebSocketDeliveryError(ReplayRailError): ...
 ```
 
@@ -379,6 +396,7 @@ Recommended config:
 
 ```python
 from dataclasses import dataclass
+
 
 @dataclass(slots=True, frozen=True)
 class ReplayRailConfig:
@@ -417,9 +435,11 @@ Suggested interface:
 ```python
 from typing import Protocol, Any
 
+
 class Serializer(Protocol):
     def dumps(self, value: Any) -> str: ...
     def loads(self, value: str) -> Any: ...
+
 
 class JsonSerializer:
     def dumps(self, value: Any) -> str: ...
@@ -438,6 +458,7 @@ Suggested protocol:
 from typing import Protocol
 from .events import NewEvent, ReplayEvent
 
+
 class EventStore(Protocol):
     async def publish(
         self,
@@ -445,8 +466,7 @@ class EventStore(Protocol):
         *,
         maxlen: int | None = None,
         approximate: bool = True,
-    ) -> ReplayEvent:
-        ...
+    ) -> ReplayEvent: ...
 
     async def replay(
         self,
@@ -454,8 +474,7 @@ class EventStore(Protocol):
         *,
         after: str | None,
         limit: int,
-    ) -> list[ReplayEvent]:
-        ...
+    ) -> list[ReplayEvent]: ...
 
     async def read(
         self,
@@ -464,11 +483,9 @@ class EventStore(Protocol):
         after: str,
         block_ms: int | None,
         limit: int,
-    ) -> list[ReplayEvent]:
-        ...
+    ) -> list[ReplayEvent]: ...
 
-    async def close(self) -> None:
-        ...
+    async def close(self) -> None: ...
 ```
 
 Meaning:
@@ -494,8 +511,7 @@ class RedisStreamStore:
         *,
         stream_prefix: str = "rr",
         serializer: Serializer | None = None,
-    ) -> None:
-        ...
+    ) -> None: ...
 ```
 
 ### Stream key format
@@ -517,8 +533,7 @@ rr:system:alerts
 Implement method:
 
 ```python
-def stream_key(self, channel: str) -> str:
-    ...
+def stream_key(self, channel: str) -> str: ...
 ```
 
 ### Redis fields
@@ -636,8 +651,7 @@ class ReplayRail:
         store: EventStore,
         *,
         config: ReplayRailConfig | None = None,
-    ) -> None:
-        ...
+    ) -> None: ...
 
     async def publish(
         self,
@@ -647,8 +661,7 @@ class ReplayRail:
         payload: Mapping[str, Any],
         actor: Mapping[str, Any] | None = None,
         metadata: Mapping[str, Any] | None = None,
-    ) -> ReplayEvent:
-        ...
+    ) -> ReplayEvent: ...
 
     async def replay(
         self,
@@ -656,8 +669,7 @@ class ReplayRail:
         *,
         after: str | None = None,
         limit: int | None = None,
-    ) -> list[ReplayEvent]:
-        ...
+    ) -> list[ReplayEvent]: ...
 
     async def read(
         self,
@@ -666,11 +678,9 @@ class ReplayRail:
         after: str,
         block_ms: int | None = None,
         limit: int | None = None,
-    ) -> list[ReplayEvent]:
-        ...
+    ) -> list[ReplayEvent]: ...
 
-    async def close(self) -> None:
-        ...
+    async def close(self) -> None: ...
 ```
 
 Responsibilities:
@@ -691,8 +701,7 @@ Class:
 
 ```python
 class ReplayRailWebSocket:
-    def __init__(self, rail: ReplayRail) -> None:
-        ...
+    def __init__(self, rail: ReplayRail) -> None: ...
 
     async def subscribe(
         self,
@@ -701,8 +710,7 @@ class ReplayRailWebSocket:
         channel: str,
         last_event_id: str | None = None,
         auto_accept: bool = True,
-    ) -> None:
-        ...
+    ) -> None: ...
 ```
 
 ### Query parameter behavior

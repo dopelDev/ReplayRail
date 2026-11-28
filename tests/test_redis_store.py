@@ -1,7 +1,7 @@
 import asyncio
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -200,7 +200,7 @@ async def test_invalid_read_cursor_raises(redis_store: RedisStreamStore) -> None
 async def test_actor_metadata_and_created_at_are_preserved(
     redis_store: RedisStreamStore,
 ) -> None:
-    created_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    created_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 
     event = await redis_store.publish(
         NewEvent(
@@ -230,7 +230,7 @@ def test_event_to_fields_includes_event_id() -> None:
 
 def test_redis_decode_falls_back_to_stream_id_when_event_id_missing() -> None:
     store = RedisStreamStore(FakeRedis())
-    created_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    created_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 
     event = store._fields_to_event(
         "1-0",
@@ -310,7 +310,7 @@ async def test_redis_idempotency_duplicate_policy_raise_raises() -> None:
 @pytest.mark.asyncio
 async def test_redis_idempotency_different_payload_conflicts() -> None:
     store = RedisStreamStore(FakeRedis(), idempotency=True)
-    created_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    created_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
     await store.publish(
         NewEvent(
             channel="orders",
@@ -336,7 +336,7 @@ async def test_redis_idempotency_different_payload_conflicts() -> None:
 @pytest.mark.asyncio
 async def test_redis_idempotency_different_channel_conflicts() -> None:
     store = RedisStreamStore(FakeRedis(), idempotency=True)
-    created_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    created_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
     await store.publish(
         NewEvent(
             channel="orders",
@@ -362,7 +362,7 @@ async def test_redis_idempotency_different_channel_conflicts() -> None:
 @pytest.mark.asyncio
 async def test_redis_idempotency_different_event_type_conflicts() -> None:
     store = RedisStreamStore(FakeRedis(), idempotency=True)
-    created_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    created_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
     await store.publish(
         NewEvent(
             channel="orders",

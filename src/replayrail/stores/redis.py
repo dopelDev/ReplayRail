@@ -25,7 +25,6 @@ from replayrail.events import (
 )
 from replayrail.serializers import JsonSerializer, Serializer
 
-
 _IDEMPOTENT_PUBLISH_SCRIPT = """
 local existing = redis.call("GET", KEYS[2])
 if existing then

@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -98,7 +98,7 @@ async def test_invalid_read_cursor_raises() -> None:
 @pytest.mark.asyncio
 async def test_actor_metadata_and_created_at_are_preserved() -> None:
     store = MemoryEventStore()
-    created_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    created_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 
     event = await store.publish(
         NewEvent(
@@ -170,7 +170,7 @@ async def test_memory_idempotency_returns_same_stream_id_for_duplicate_event() -
 @pytest.mark.asyncio
 async def test_memory_idempotency_conflicts_for_different_content() -> None:
     store = MemoryEventStore(idempotency=True)
-    created_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    created_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
     await store.publish(
         NewEvent(
             channel="orders",

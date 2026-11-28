@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import inspect
-from datetime import datetime, timezone
-from typing import Any, Mapping
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from typing import Any
 
 from .config import ReplayRailConfig
 from .errors import InvalidCursorError, ReplayRailError
@@ -68,7 +69,7 @@ class ReplayRail:
         validate_event_type(event_type)
         resolved_event_id = event_id or generate_event_id()
         validate_event_id(resolved_event_id)
-        resolved_created_at = created_at or datetime.now(timezone.utc)
+        resolved_created_at = created_at or datetime.now(UTC)
         self._validate_created_at(resolved_created_at)
         event = NewEvent(
             channel=channel,
@@ -148,7 +149,7 @@ class ReplayRail:
         if self.config.stream_prefix == "rr":
             return
         if hasattr(self.store, "stream_prefix"):
-            setattr(self.store, "stream_prefix", self.config.stream_prefix)
+            self.store.stream_prefix = self.config.stream_prefix
 
     def _validate_event_serializable(self, event: NewEvent) -> None:
         serializer = JsonSerializer()

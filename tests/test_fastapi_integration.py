@@ -8,10 +8,10 @@ fastapi = pytest.importorskip("fastapi")
 testclient = pytest.importorskip("fastapi.testclient")
 WebSocket = fastapi.WebSocket
 
-from replayrail import ReplayRail, ReplayRailConfig  # noqa: E402
-from replayrail.events import ReplayEvent, utc_now  # noqa: E402
-from replayrail.integrations.fastapi import ReplayRailWebSocket, event_to_dict  # noqa: E402
-from replayrail.stores.memory import MemoryEventStore  # noqa: E402
+from replayrail import ReplayRail, ReplayRailConfig
+from replayrail.events import ReplayEvent, utc_now
+from replayrail.integrations.fastapi import ReplayRailWebSocket, event_to_dict
+from replayrail.stores.memory import MemoryEventStore
 
 
 def create_app(config: ReplayRailConfig | None = None) -> Any:

@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -155,7 +155,7 @@ def test_prepare_event_validates_manual_event_id() -> None:
 
 def test_prepare_event_preserves_manual_created_at() -> None:
     rail = ReplayRail(MemoryEventStore())
-    created_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    created_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 
     event = rail.prepare_event(
         channel="orders",
@@ -245,7 +245,7 @@ async def test_publish_accepts_manual_event_id() -> None:
 @pytest.mark.asyncio
 async def test_publish_accepts_manual_created_at() -> None:
     rail = ReplayRail(MemoryEventStore())
-    created_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    created_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 
     event = await rail.publish(
         channel="orders",

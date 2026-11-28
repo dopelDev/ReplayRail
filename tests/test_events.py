@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -87,8 +87,8 @@ def test_datetime_serialization_roundtrip() -> None:
     value = utc_now()
     parsed = datetime_from_wire(datetime_to_wire(value))
 
-    assert parsed.tzinfo == timezone.utc
-    assert parsed == value.astimezone(timezone.utc)
+    assert parsed.tzinfo == UTC
+    assert parsed == value.astimezone(UTC)
 
 
 def test_new_event_to_dict_includes_event_id() -> None:
@@ -106,7 +106,7 @@ def test_new_event_from_dict_roundtrips() -> None:
         payload={"order_id": "ord_123"},
         actor={"type": "user", "id": "42"},
         metadata={"source": "test"},
-        created_at=datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc),
+        created_at=datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC),
         event_id="evt_123",
     )
 
@@ -141,7 +141,7 @@ def test_replay_event_from_dict_roundtrips() -> None:
         payload={"order_id": "ord_123"},
         actor={"type": "user", "id": "42"},
         metadata={"source": "test"},
-        created_at=datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc),
+        created_at=datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC),
         event_id="evt_123",
     )
 

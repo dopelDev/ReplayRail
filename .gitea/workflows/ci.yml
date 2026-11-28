@@ -1,0 +1,75 @@
+# Gitea Actions CI for ReplayRail.
+#
+# Gitea reads only the first workflow directory that exists in the repository
+# (WORKFLOW_DIRS, default ".gitea/workflows,.github/workflows"), so this file
+# also stops Gitea from reading .github/workflows, whose PyPI publish jobs only
+# work on GitHub. GitHub ignores .gitea/ and keeps using .github/workflows.
+#
+# The runners give each job the Docker and Compose of its own VM
+# (runs-on: ubuntu-latest), so the job runs the same Docker gate as RELEASE.md:
+# pytest, ruff, mypy, python -m build and twine check, with Redis from Compose.
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docker-gate:
+    name: Docker gate / Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version:
+          - "3.11"
+          - "3.12"
+          - "3.13"
+          - "3.14"
+    env:
+      PYTHON_VERSION: ${{ matrix.python-version }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show checked-out commit and Docker versions
+        run: |
+          git rev-parse HEAD
+          docker version --format 'client {{.Client.Version}} / server {{.Server.Version}}'
+          docker compose version
+
+      - name: Isolate this job's Compose project
+        run: |
+          # Matrix jobs can share a runner VM. A project name per run and Python
+          # version keeps their containers, networks and images apart. Compose
+          # project names cannot contain dots, so 3.11 becomes 311.
+          echo "COMPOSE_PROJECT_NAME=replayrail-${GITHUB_RUN_ID}-py${PYTHON_VERSION//./}" >> "$GITHUB_ENV"
+          # docker-compose.yml publishes Redis on host port 6379 for local
+          # development. The test service reaches Redis as redis:6379 on the
+          # Compose network, so CI drops the published port to avoid clashes.
+          # "!reset" needs Docker Compose 2.24.4 or later.
+          override="${{ runner.temp }}/replayrail-compose.ci.yml"
+          cat > "$override" <<'YAML'
+          services:
+            redis:
+              ports: !reset []
+          YAML
+          echo "COMPOSE_FILE=docker-compose.yml:${override}" >> "$GITHUB_ENV"
+
+      - name: Build test image
+        run: docker compose build test
+
+      - name: Run test gate
+        run: docker compose run --rm test
+
+      - name: Stop services and remove this job's containers, volumes and image
+        if: always()
+        run: docker compose down --volumes --remove-orphans --rmi local
