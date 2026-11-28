@@ -44,7 +44,7 @@ All notable changes to ReplayRail are documented in this file.
 - The Compose Redis service used for development and CI now runs Redis 8.
 - The code follows the default rule set of ruff 0.16 and later.
 
-## 0.2.0 - Unreleased
+## 0.2.0 - 2026-07-09
 
 ### Added
 
@@ -70,6 +70,17 @@ ReplayRail does not implement database transactions, SQLAlchemy integration,
 outbox tables, migrations, or outbox workers. Applications that need reliable
 database-to-ReplayRail publishing should implement an app-owned transactional
 outbox.
+
+## 0.1.2 - 2026-07-03
+
+- Add a reproducible Docker test gate with Redis-backed verification.
+- Add README contract tests for publish/replay and WebSocket recovery with `last_event_id`.
+- Add FastAPI tests for `default_start_position="latest"` and `"earliest"`.
+- Add shared stream cursor validation and consistent `InvalidCursorError` behavior.
+- Add retained-history detection through `ReplayWindowExpiredError` where stores can determine that a cursor is older than retained events.
+- Preserve and test audit context fields including `actor`, `metadata`, correlation IDs, and timestamps across memory and Redis stores.
+- Add PyPI readiness checks with `twine check`.
+- Add GitHub Actions CI and a manual/release PyPI publish workflow.
 
 ## 0.1.0 - 2026-06-29
 

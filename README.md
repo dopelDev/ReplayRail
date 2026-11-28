@@ -254,6 +254,7 @@ ruff check .
 ruff format --check .
 mypy src/replayrail
 python -m build
+twine check dist/*
 ```
 
 ## Intentionally Not Included In v0.2
@@ -281,4 +282,4 @@ v0.2 prioritizes correctness and simplicity.
 
 - The WebSocket integration uses one blocking read loop per WebSocket subscription. Future versions may add a local per-channel fanout manager so multiple WebSocket clients subscribed to the same channel share one Redis read loop per process.
 - Replay recovery is bounded by stream retention. ReplayRail can signal expired windows only when the backend can determine that a cursor is older than retained history.
-- `actor` and `metadata` are preserved and delivered as audit context, but ReplayRail does not provide a compliance archive or authorization framework in v0.1.
+- `actor` and `metadata` are preserved and delivered as audit context, but ReplayRail does not provide a compliance archive or authorization framework.
