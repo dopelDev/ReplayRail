@@ -37,8 +37,8 @@ jobs:
       PYTHON_VERSION: ${{ matrix.python-version }}
 
     steps:
-      # checkout v7 runs on Node.js 24. If this runner cannot run it, this step
-      # fails, and v4 is the fallback for Gitea.
+      # checkout v7 runs on Node.js 24, which this runner supports, as the 0.3.2
+      # run showed.
       - name: Checkout
         uses: actions/checkout@v7
 

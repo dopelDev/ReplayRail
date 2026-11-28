@@ -41,7 +41,7 @@ Done in 0.2.30 and 0.2.31. Design: `docs/design/postgresql.md`.
 
 ## Next: Consolidating 0.3.x
 
-No new features until the cursor issues of step 6 are closed.
+No new features until phases A1 and A2 (P0) are done. Each phase below ships as the next patch version; the versions shown assume that no other phase comes before them.
 
 ### 5. Testing The Built Package
 
@@ -49,40 +49,53 @@ Done in 0.3.2.
 
 - Both CIs, Gitea and GitHub, run the test suite against the built wheel, installed in a temporary virtual environment, instead of against `src/`.
 - Each check of the gate (`scripts/gate.sh`) is its own CI step.
-- `actions/checkout` and `actions/setup-python` move to v7, which runs on Node.js 24. If the Gitea runner cannot run checkout v7, Gitea goes back to v4.
+- `actions/checkout` and `actions/setup-python` move to v7, which runs on Node.js 24. The Gitea runner runs checkout v7 too, as its 0.3.2 run showed.
 
 ### 6. Cursor Consistency (P0)
 
-- RR-CUR-01: in PostgreSQL, the retention check and the batch read are separate statements, each with its own snapshot, so a trim between them can drop events without an error. Reproduce it with a deterministic test, then make the check and the read consistent.
-- RR-CUR-02: Redis `replay()`, which the fanout catch-up also uses, checks retention before `XRANGE` and has the same gap. Also cover partial and empty batches, and trimming during a catch-up.
-- RR-CUR-03: a written cursor contract, with shared tests for the common guarantees (section 8 of the review). It covers the order per channel, the scope of a cursor, the `0-0` and `$` sentinels, the cut-off that `latest_cursor()` returns, and the handoff from replay to live.
+| Phase | Version | Work | Done when |
+|---|---|---|---|
+| A1 | 0.3.3 | RR-CUR-01: a deterministic test that trims the history between PostgreSQL's retention check and its batch read, then both queries under one snapshot. | The batch comes back complete, or with an explicit error. |
+| A2 | 0.3.4 | RR-CUR-02: the same for Redis `replay()`, which the fanout catch-up also uses. Also partial and empty batches, a fully deleted history, and a trim during a catch-up. | No event is dropped silently within the contract. |
+| A3 | 0.3.5 | RR-CUR-03, design: `docs/design/cursor-contract.md`. It covers the order per channel, the scope of a cursor, the `0-0` and `$` sentinels, the cut-off that `latest_cursor()` returns, the handoff from replay to live, and 4410 and 4429. | The design is approved. |
+| A4 | 0.3.6 | RR-CUR-03, tests: the items of the checklist in section 8.1 of the review that apply today, in `tests/test_store_contract.py`. | Every store passes, or its limit is documented. |
 
 ### 7. Store Maintenance And Documentation
 
-- RR-IDEM-01: PostgreSQL skips expired `{prefix}_event_ids` rows but never deletes them. Add a cleanup policy with tests, and document how long deduplication lasts compared with retention.
-- RR-DOC-01: the package description still says "powered by Redis Streams". Describe every backend, with its limits, in the metadata and the README.
+| Phase | Version | Work | Done when |
+|---|---|---|---|
+| A5 | 0.3.7 | RR-IDEM-01: PostgreSQL skips expired `{prefix}_event_ids` rows but never deletes them. Add a cleanup policy, with an index on `expires_at` and deletes in batches, and document how long deduplication lasts compared with retention. | Expiry and cleanup are tested, and a duplicate within the window is still detected. |
+| A6 | 0.3.8 | RR-DOC-01: the package description still says "powered by Redis Streams". Describe every backend, with its limits, in the metadata and the README. | The metadata and the README match the backends. |
 
 ## Then: A Backend-Neutral Cursor Contract
 
 ### 8. Cursor Scope And Abstraction (P1)
 
-- RR-CUR-04: decide what a cursor belongs to (the channel, the storage, and the generation of its history), what happens to a cursor ahead of the newest event, and how recovery works after a reset. Otherwise, document the limits of today's `ms-seq` cursors.
-- RR-CUR-05: move cursor validation and comparison out of the Redis-shaped core functions (`stream_id_*`). Each store interprets its own positions, clients treat cursors as opaque strings, and existing cursors keep working.
-- A design document is approved before the public API changes.
+| Phase | Version | Work | Done when |
+|---|---|---|---|
+| B1 | 0.3.9 | Design for RR-CUR-04 and RR-CUR-05: what a cursor belongs to (the channel, the storage and the generation of its history), cursors ahead of the newest event, recovery after a reset, and a native cursor per store versus a versioned token. Clients treat cursors as opaque strings. | The design is approved before the public API changes. |
+| B2 | 0.3.10 | A cursor codec per store (`validate`, `compare`), so that the core and the fanout stop using the Redis-shaped `stream_id_*` functions, and `latest_cursor()` becomes required. | The shared suite passes, and existing `ms-seq` cursors keep working. |
+| B3 | 0.3.11 | Cursors from another channel or generation are rejected, or documented as a limit of legacy cursors; compatibility tests from sections 6.3 and 8.1 of the review. | A verifiable migration, or an explicit resynchronization. |
 
 ## After That: New Backends
 
-Each one is an optional extra on the shared contract suite, and starts only after step 8.
+Each one is an optional extra on the shared contract suite, and starts only after step 8. Each phase ships as the next patch version.
 
 ### 9. NATS JetStream
 
-- The JetStream stream sequence as the cursor, never a consumer sequence.
-- A stable mapping from channel to subject and stream, retention that suits independent readers, and declared limits for deduplication.
+| Phase | Work |
+|---|---|
+| C1 | Design: a stable mapping from channel to subject and stream, the stream sequence as the cursor (never a consumer sequence), `LimitsPolicy` retention, and what `Nats-Msg-Id` covers compared with ReplayRail's idempotency fingerprint. |
+| C2 | Implementation on the shared suite, plus interleaved subjects, filtered retention and a recreated stream (section 8.2 of the review). |
+| C3 | The `nats` extra and its documentation. |
 
 ### 10. Kafka / Redpanda
 
-- One stable partition per channel, and offsets read with `read_committed` up to the last stable offset.
-- No composite cursors until a channel needs more than one partition.
+| Phase | Work |
+|---|---|
+| D1 | Design: one stable partition per channel, last processed offset versus next offset, `read_committed` up to the last stable offset, the log start offset, and no compaction. |
+| D2 | Implementation on the shared suite, plus aborted records, gaps from filtering, a partition change and a recreated topic (section 8.2 of the review). No composite cursors until a channel needs more than one partition. |
+| D3 | The `kafka` extra and its documentation. |
 
 ## Later
 
