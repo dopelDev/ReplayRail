@@ -2,6 +2,42 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.3.0 - 2026-11-28
+
+0.3.0 closes the 0.2.x series. On PyPI it follows 0.2.0, so the notes below sum up what
+changed since then; the entries from 0.2.1 to 0.2.31 describe each change in detail.
+
+### Upgrading from 0.2.0
+
+- ReplayRail requires Python 3.14 or later. On older Pythons, pip keeps installing 0.2.0.
+- `ReplayRailWebSocket.subscribe()` no longer lets errors escape. It accepts the
+  connection, then closes it with a code and a reason: 4400 for an invalid request, 4403
+  when the `authorize` hook denies it, 4410 for a cursor older than retained history,
+  4429 for a subscriber that falls too far behind, and 1011 for a server error, which
+  still raises `WebSocketDeliveryError`. Clients should handle them as "WebSocket Close
+  Codes" in the README describes.
+- A custom WebSocket object passed to `subscribe()` needs `close(code, reason)`.
+  Starlette and FastAPI WebSockets already have it.
+- The subscriptions to one channel share one read loop per `ReplayRailWebSocket`, so
+  create the adapter once. A subscriber with more than `websocket_fanout_queue_size`
+  events (1000 by default) waiting in its queue is closed with 4429.
+  `ReplayRailWebSocket(rail, fanout=False)` keeps one read loop per subscription.
+- Custom stores should give the `block_ms` argument of `read()` the meaning Redis
+  `XREAD` gives it, and implement an async `latest_cursor(channel)`. Without that method,
+  live starts can miss events and subscriptions do not share read loops. The
+  repository's `tests/test_store_contract.py` checks what every store must do.
+- `MemoryEventStore.read(block_ms=None)`, called directly, returns at once instead of
+  waiting for an event.
+
+### Added since 0.2.0
+
+- WebSocket close codes, and the opt-in `replay_complete` and `closing` control messages.
+- An `authorize` hook that runs before each subscription is accepted.
+- Observability hooks through `ReplayRailObserver`.
+- One read loop per channel, shared by its WebSocket subscribers.
+- `PostgresEventStore`, with the new `postgres` extra.
+- `ReplayRail.latest_cursor()`.
+
 ## 0.2.31 - 2026-11-28
 
 ### Added
