@@ -2,6 +2,16 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.7 - 2026-11-28
+
+### Added
+
+- Added tests for the WebSocket contract planned for the next fixes, marked as expected
+  failures until the fixes land: close codes 4400 (invalid cursor or channel), 4410
+  (expired cursor) and 1011 (store failure); delivery of events published between two
+  live reads, which today resume from `$` and miss them; and `RedisStreamStore.read()`
+  raising `ReplayWindowExpiredError` past retention, as `MemoryEventStore.read()` does.
+
 ## 0.2.6 - 2026-11-28
 
 ### Changed
