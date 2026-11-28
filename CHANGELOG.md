@@ -2,6 +2,14 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.3 - 2026-11-28
+
+### Added
+
+- Added the agent governance files: the updated `AGENTS.md`, its policy annexes in
+  `AGENTS.d/policies/` (deploy, Git, and Linux, SSH and Docker access), and `CLAUDE.md`,
+  which loads `AGENTS.md` for Claude Code.
+
 ## 0.2.2 - 2026-11-28
 
 ### Changed
