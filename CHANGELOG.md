@@ -2,6 +2,19 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.25 - 2026-11-28
+
+### Added
+
+- The observer receives the WebSocket observations:
+  - `subscribed` when a subscription is accepted and `unsubscribed` when it ends; the
+    two always come in pairs.
+  - `delivered` for every event sent, with `latency_seconds` and a `replay` flag that
+    separates the history the client missed from newer events.
+  - `closed` for every close with a ReplayRail code.
+- With an observer, a subscription that starts with a replay looks up the newest event
+  once more.
+
 ## 0.2.24 - 2026-11-28
 
 ### Added
