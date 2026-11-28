@@ -2,6 +2,22 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.3.1 - 2026-11-28
+
+### Added
+
+- `docs/ReplayRail_cursor_contract_and_backend_recommendations.md`, a review, in Spanish,
+  of the cursor contract and of how the backends should evolve. It proposes the
+  guarantees that a cursor must keep, and lists findings by priority.
+
+### Changed
+
+- `ROADMAP.md` plans the next steps after that review.
+  - First, testing the built package and the cursor consistency issues (P0).
+  - Then, a backend-neutral cursor contract.
+  - Then, the NATS JetStream and Kafka/Redpanda backends.
+- `RELEASE.md` keeps one patch version per completed phase after 0.3.0.
+
 ## 0.3.0 - 2026-11-28
 
 0.3.0 closes the 0.2.x series. On PyPI it follows 0.2.0, so the notes below sum up what
