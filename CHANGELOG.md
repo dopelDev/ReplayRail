@@ -2,6 +2,14 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.4 - 2026-11-28
+
+### Changed
+
+- `Dockerfile.test` installs the pins from `constraints-dev.txt` in their own layer, before
+  copying `pyproject.toml` and the sources. A version bump or a code change no longer
+  reinstalls every dependency; only a change to `constraints-dev.txt` or the base image does.
+
 ## 0.2.3 - 2026-11-28
 
 ### Added
