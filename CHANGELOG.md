@@ -2,6 +2,32 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.28 - 2026-11-28
+
+### Added
+
+- Per-channel fanout, on by default. `ReplayRailWebSocket` reads each channel once, in a
+  loop that all its subscribers share, instead of once per subscription.
+  - The loop starts at the newest event when the first subscriber joins, and stops when
+    the last one leaves.
+  - A subscriber first catches up on its own history, then follows the loop through a
+    queue of its own. It still receives every event after its cursor, once and in order.
+  - The loops belong to the adapter, so create it once.
+- A subscriber whose queue holds more than `ReplayRailConfig.websocket_fanout_queue_size`
+  events closes with the new code 4429 `slow_consumer` (`CLOSE_SLOW_CONSUMER`). The
+  default is 1000, and a value below `websocket_batch_size` counts as
+  `websocket_batch_size`. The client should reconnect with its last cursor, as after
+  1011.
+- `ReplayRailWebSocket(rail, fanout=False)` keeps one read loop per subscription, as
+  before. A store without `latest_cursor()` always does.
+
+### Changed
+
+- A subscription catches up with `replay()` batches instead of `read()`, so an observer
+  receives one `replayed` per batch.
+- With fanout, a store failure in a channel's loop closes all of its subscribers with
+  1011, and the observer receives `failed` once.
+
 ## 0.2.27 - 2026-11-28
 
 ### Fixed
