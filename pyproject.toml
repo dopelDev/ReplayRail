@@ -38,8 +38,9 @@ Issues = "https://github.com/dopelDev/ReplayRail/issues"
 [project.optional-dependencies]
 redis = ["redis>=5"]
 fastapi = ["fastapi>=0.100", "starlette>=0.27"]
-# Exact versions that passed the Docker gate on Python 3.14 (2026-11-27; websockets,
-# which uvicorn needs to serve WebSockets, added 2026-11-28).
+# Exact versions that passed the Docker gate on Python 3.14 (2026-11-27). On 2026-11-28
+# httpx was replaced by httpx2, which Starlette's TestClient now expects, and websockets,
+# which uvicorn needs to serve WebSockets, was added.
 # constraints-dev.txt pins their transitive dependencies for the gate as well.
 dev = [
   "build==1.6.1",
@@ -47,7 +48,7 @@ dev = [
   "pytest-asyncio==1.5.0",
   "ruff==0.17.6",
   "mypy==2.4.1",
-  "httpx==0.29.0",
+  "httpx2==2.16.2",
   "twine==7.0.0",
   "uvicorn==0.54.0",
   "websockets==17.4"

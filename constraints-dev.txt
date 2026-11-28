@@ -1,5 +1,7 @@
 # Exact package versions installed by the Docker gate on Python 3.14 on
 # 2026-11-27, when pytest, ruff, mypy, build and twine check all passed.
+# On 2026-11-28, httpx and httpcore were replaced by httpx2, httpcore2 and
+# truststore, and websockets was added.
 #
 # Dockerfile.test installs this list in its own layer with
 # `pip install -r constraints-dev.txt`, then installs the project with
@@ -24,8 +26,8 @@ cryptography==50.0.2
 docutils==0.23
 fastapi==0.165.0
 h11==0.16.0
-httpcore==1.0.9
-httpx==0.29.0
+httpcore2==2.16.2
+httpx2==2.16.2
 id==1.6.1
 idna==3.20
 iniconfig==2.3.1
@@ -61,8 +63,10 @@ rich==15.0.0
 ruff==0.17.6
 SecretStorage==3.5.0
 starlette==1.10.0
+truststore==0.10.5
 twine==7.0.0
 typing-extensions==4.16.0
 typing-inspection==0.4.5
 urllib3==2.8.0
 uvicorn==0.54.0
+websockets==17.4
