@@ -2,6 +2,23 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.1 - 2026-11-27
+
+### Added
+
+- Added Gitea Actions CI that runs the Docker gate on the Gitea runners.
+- Added `constraints-dev.txt` with the package versions the Docker gate passed with;
+  `Dockerfile.test` installs with it, and the dev extras are pinned to exact versions.
+
+### Changed
+
+- **Breaking:** ReplayRail now requires Python 3.14 or later. Python 3.11, 3.12 and
+  3.13 are no longer supported or tested.
+- `datetime_from_wire()` passes the value straight to `datetime.fromisoformat()`,
+  which accepts the `Z` suffix.
+- The Compose Redis service used for development and CI now runs Redis 8.
+- The code follows the default rule set of ruff 0.16 and later.
+
 ## 0.2.0 - Unreleased
 
 ### Added
