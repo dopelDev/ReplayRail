@@ -2,6 +2,13 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.18 - 2026-11-28
+
+### Changed
+
+- `AGENTS.md` records the project's owner, intended users and goal, the test command, the
+  CI paths, the deploy flow and the rate-limited services this repository uses.
+
 ## 0.2.17 - 2026-11-28
 
 ### Added
