@@ -18,7 +18,16 @@ from uuid import uuid4
 
 import pytest
 
-from replayrail import ReplayRail, ReplayRailConfig
+from replayrail import (
+    Closed,
+    Delivered,
+    Failed,
+    ReplayRail,
+    ReplayRailConfig,
+    ReplayRailObserver,
+    Subscribed,
+    Unsubscribed,
+)
 from replayrail.errors import StoreError, WebSocketDeliveryError
 from replayrail.events import NewEvent, ReplayEvent
 from replayrail.integrations.fastapi import ReplayRailWebSocket
@@ -200,10 +209,10 @@ async def redis_event_store() -> AsyncIterator[RedisStreamStore]:
         await store.close()
 
 
-def make_rail(store: Any, **config: Any) -> ReplayRail:
+def make_rail(store: Any, observer: ReplayRailObserver | None = None, **config: Any) -> ReplayRail:
     settings: dict[str, Any] = {"websocket_read_block_ms": 10, "websocket_batch_size": 10}
     settings.update(config)
-    return ReplayRail(store, config=ReplayRailConfig(**settings))
+    return ReplayRail(store, config=ReplayRailConfig(**settings), observer=observer)
 
 
 class PublishBeforeRead(ReadHookStore):
@@ -692,3 +701,168 @@ async def test_authorize_is_not_called_for_an_invalid_channel() -> None:
 
     assert websocket.closed == [(4400, "invalid_channel")]
     assert authorize.calls == []
+
+
+class WebSocketObserver(ReplayRailObserver):
+    """Records every observation a subscription reports, in order."""
+
+    def __init__(self) -> None:
+        self.observations: list[Any] = []
+
+    def subscribed(self, subscribed: Subscribed) -> None:
+        self.observations.append(subscribed)
+
+    def delivered(self, delivered: Delivered) -> None:
+        self.observations.append(delivered)
+
+    def closed(self, closed: Closed) -> None:
+        self.observations.append(closed)
+
+    def unsubscribed(self, unsubscribed: Unsubscribed) -> None:
+        self.observations.append(unsubscribed)
+
+    def failed(self, failed: Failed) -> None:
+        self.observations.append(failed)
+
+    def kinds(self) -> list[str]:
+        return [type(observation).__name__ for observation in self.observations]
+
+    def replay_flags(self) -> list[bool]:
+        return [item.replay for item in self.observations if isinstance(item, Delivered)]
+
+
+class PublishWithoutLatestCursor(PublishBeforeRead):
+    """PublishBeforeRead over a store that has no latest_cursor()."""
+
+    def __getattr__(self, name: str) -> Any:
+        if name == "latest_cursor":
+            raise AttributeError(name)
+        return super().__getattr__(name)
+
+
+@pytest.mark.asyncio
+async def test_live_subscription_reports_subscribed_delivered_and_unsubscribed() -> None:
+    observer = WebSocketObserver()
+    store = PublishBeforeRead(MemoryEventStore(), reads=1000, before={1: [order_created()]})
+    # The client disconnects through receive(), as in production, so no read() fails.
+    websocket = ScriptedReceiveWebSocket()
+    subscription = asyncio.create_task(
+        ReplayRailWebSocket(make_rail(store, observer)).subscribe(websocket, channel="orders")
+    )
+    for _ in range(200):
+        if "Delivered" in observer.kinds():
+            break
+        await asyncio.sleep(0.01)
+
+    await websocket.incoming.put({"type": "websocket.disconnect", "code": 1000})
+    await asyncio.wait_for(subscription, timeout=1)
+
+    assert observer.kinds() == ["Subscribed", "Delivered", "Unsubscribed"]
+    subscribed, delivered, unsubscribed = observer.observations
+    assert subscribed == Subscribed("orders", live=True)
+    assert delivered.event == store.published[0]
+    assert delivered.replay is False
+    assert 0 <= delivered.latency_seconds < 5
+    assert unsubscribed == Unsubscribed("orders")
+
+
+@pytest.mark.asyncio
+async def test_delivered_marks_the_backlog_as_replay_and_newer_events_as_live() -> None:
+    observer = WebSocketObserver()
+    inner = MemoryEventStore()
+    await inner.publish(order_created())
+    await inner.publish(order_created())
+    store = PublishBeforeRead(inner, reads=1, before={1: [order_created()]})
+
+    await ReplayRailWebSocket(make_rail(store, observer)).subscribe(
+        FakeWebSocket(),
+        channel="orders",
+        last_event_id="0-0",
+    )
+
+    assert observer.observations[0] == Subscribed("orders", live=False)
+    assert observer.replay_flags() == [True, True, False]
+
+
+@pytest.mark.asyncio
+async def test_without_latest_cursor_only_the_initial_replay_counts_as_replay() -> None:
+    observer = WebSocketObserver()
+    inner = MemoryEventStore()
+    await inner.publish(order_created())
+    store = PublishWithoutLatestCursor(inner, reads=1, before={1: [order_created()]})
+
+    await ReplayRailWebSocket(make_rail(store, observer)).subscribe(
+        FakeWebSocket(),
+        channel="orders",
+        last_event_id="0-0",
+    )
+
+    assert observer.replay_flags() == [True, False]
+
+
+@pytest.mark.asyncio
+async def test_rejections_before_delivery_report_only_closed() -> None:
+    observer = WebSocketObserver()
+    rail = make_rail(MemoryEventStore(), observer)
+
+    await ReplayRailWebSocket(rail).subscribe(FakeWebSocket(), channel="orders!")
+    denied = ReplayRailWebSocket(rail, authorize=RecordingAuthorize(allowed=False))
+    await denied.subscribe(FakeWebSocket(), channel="orders")
+
+    assert observer.observations == [
+        Closed("orders!", 4400, "invalid_channel"),
+        Closed("orders", 4403, "forbidden"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_close_during_delivery_reports_closed_then_unsubscribed() -> None:
+    observer = WebSocketObserver()
+    inner = MemoryEventStore()
+    first = await inner.publish(order_created(), maxlen=2)
+    for _ in range(2):
+        await inner.publish(order_created(), maxlen=2)
+
+    await ReplayRailWebSocket(make_rail(inner, observer)).subscribe(
+        FakeWebSocket(),
+        channel="orders",
+        last_event_id=first.id,
+    )
+
+    assert observer.observations == [
+        Subscribed("orders", live=False),
+        Closed("orders", 4410, "replay_window_expired"),
+        Unsubscribed("orders"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_store_failure_reports_failed_once_then_closed_and_unsubscribed() -> None:
+    observer = WebSocketObserver()
+
+    with pytest.raises(WebSocketDeliveryError):
+        await ReplayRailWebSocket(make_rail(FailingReadStore(), observer)).subscribe(
+            FakeWebSocket(),
+            channel="orders",
+        )
+
+    assert observer.kinds() == ["Subscribed", "Failed", "Closed", "Unsubscribed"]
+    assert observer.observations[1].operation == "read"
+    assert observer.observations[2] == Closed("orders", 1011, "store_error")
+
+
+@pytest.mark.asyncio
+async def test_an_observer_adds_one_cursor_lookup_to_replay_starts() -> None:
+    plain = CountingStore()
+    observed = CountingStore()
+
+    for store, observer in ((plain, None), (observed, WebSocketObserver())):
+        rail = make_rail(ReadHookStore(store, reads=0), observer)
+        await ReplayRailWebSocket(rail).subscribe(
+            FakeWebSocket(),
+            channel="orders",
+            last_event_id="0-0",
+        )
+
+    assert plain.calls == ["replay"]
+    assert observed.calls == ["latest_cursor", "replay"]

@@ -8,22 +8,23 @@ fastapi = pytest.importorskip("fastapi")
 testclient = pytest.importorskip("fastapi.testclient")
 WebSocket = fastapi.WebSocket
 
-from replayrail import ReplayRail, ReplayRailConfig
+from replayrail import ReplayRail, ReplayRailConfig, ReplayRailObserver
 from replayrail.events import ReplayEvent, utc_now
 from replayrail.integrations.fastapi import ReplayRailWebSocket, event_to_dict
 from replayrail.stores.memory import MemoryEventStore
 
 
-def create_app(config: ReplayRailConfig | None = None, authorize: Any = None) -> Any:
+def create_app(
+    config: ReplayRailConfig | None = None,
+    authorize: Any = None,
+    observer: Any = None,
+) -> Any:
     app = fastapi.FastAPI()
     resolved_config = config or ReplayRailConfig(
         websocket_read_block_ms=100,
         websocket_batch_size=10,
     )
-    rail = ReplayRail(
-        MemoryEventStore(),
-        config=resolved_config,
-    )
+    rail = ReplayRail(MemoryEventStore(), config=resolved_config, observer=observer)
     websocket_adapter = ReplayRailWebSocket(rail, authorize=authorize)
 
     @app.post("/events/{channel:path}")
@@ -236,3 +237,37 @@ def test_authorize_hook_over_a_websocket_session() -> None:
 
     assert_closed_with(exc_info, 4403)
     assert event["id"] == response.json()["id"]
+
+
+class RecordingObserver(ReplayRailObserver):
+    def __init__(self) -> None:
+        self.kinds: list[str] = []
+
+    def published(self, published: Any) -> None:
+        self.kinds.append("published")
+
+    def subscribed(self, subscribed: Any) -> None:
+        self.kinds.append("subscribed")
+
+    def delivered(self, delivered: Any) -> None:
+        self.kinds.append("delivered")
+
+    def unsubscribed(self, unsubscribed: Any) -> None:
+        self.kinds.append("unsubscribed")
+
+
+def test_observer_over_a_websocket_session() -> None:
+    observer = RecordingObserver()
+    client = testclient.TestClient(create_app(observer=observer))
+
+    with client.websocket_connect("/ws/orders") as websocket:
+        client.post("/events/orders", json={"type": "order.created", "payload": {}})
+        websocket.receive_json()
+
+    # The publish can be recorded before or after "subscribed", so it is checked apart.
+    assert observer.kinds.count("published") == 1
+    assert [kind for kind in observer.kinds if kind != "published"] == [
+        "subscribed",
+        "delivered",
+        "unsubscribed",
+    ]

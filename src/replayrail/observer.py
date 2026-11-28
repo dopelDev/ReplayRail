@@ -28,6 +28,48 @@ class Replayed:
 
 
 @dataclass(frozen=True, slots=True)
+class Subscribed:
+    """A WebSocket subscription to ``channel`` passed its checks and was accepted.
+
+    ``live`` is true for a live start, which skips the replay.
+    """
+
+    channel: str
+    live: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Delivered:
+    """``event`` was sent to a WebSocket client subscribed to ``channel``.
+
+    ``latency_seconds`` runs from the event's ``created_at`` to the send, on the server's
+    clock, so clock differences can make it negative. ``replay`` is true for events the
+    client missed while away and false for events published after it subscribed.
+    """
+
+    channel: str
+    event: ReplayEvent
+    latency_seconds: float
+    replay: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Closed:
+    """ReplayRail closed a WebSocket connection to ``channel`` with ``code`` and ``reason``."""
+
+    channel: str
+    code: int
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class Unsubscribed:
+    """A subscription reported by ``subscribed`` ended, for any reason."""
+
+    channel: str
+
+
+@dataclass(frozen=True, slots=True)
 class Failed:
     """``operation`` ("publish", "replay" or "read") raised ``error``.
 
@@ -53,6 +95,18 @@ class ReplayRailObserver:
 
     def replayed(self, replayed: Replayed) -> None:
         """A replay returned events."""
+
+    def subscribed(self, subscribed: Subscribed) -> None:
+        """A WebSocket subscription started."""
+
+    def delivered(self, delivered: Delivered) -> None:
+        """An event was sent to a WebSocket client."""
+
+    def closed(self, closed: Closed) -> None:
+        """ReplayRail closed a WebSocket connection with one of its codes."""
+
+    def unsubscribed(self, unsubscribed: Unsubscribed) -> None:
+        """A WebSocket subscription ended."""
 
     def failed(self, failed: Failed) -> None:
         """A store operation failed."""

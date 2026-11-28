@@ -248,7 +248,7 @@ See [docs/idempotency.md](docs/idempotency.md).
 
 ## Observability
 
-Pass an observer to count publishes and replays, and to see store failures, with the metrics library of your choice:
+Pass an observer to count publishes, replays, deliveries and closes, measure delivery latency, and see store failures, with the metrics library of your choice:
 
 ```python
 from replayrail import Failed, Published, ReplayRail, ReplayRailObserver
@@ -271,9 +271,15 @@ The methods of `ReplayRailObserver` do nothing by default; override the ones you
 |---|---|---|
 | `published` | `event` | An event was stored, including a deduplicated one. |
 | `replayed` | `channel`, `after`, `count` | `replay()` returned `count` events. |
+| `subscribed` | `channel`, `live` | A WebSocket subscription passed its checks and was accepted. |
+| `delivered` | `channel`, `event`, `latency_seconds`, `replay` | An event was sent to a WebSocket client. |
+| `closed` | `channel`, `code`, `reason` | ReplayRail closed a connection with one of its codes, including rejections before delivery. |
+| `unsubscribed` | `channel` | A subscription reported by `subscribed` ended, for any reason. |
 | `failed` | `operation`, `channel`, `error` | `publish()`, `replay()` or `read()` raised `StoreError` or an unexpected exception. |
 
-Invalid input, expired cursors and duplicate events are not reported as failures. Observer methods run synchronously and should only record values. If one raises, ReplayRail logs the exception under the `replayrail` logger and the operation continues. See [docs/design/observability.md](docs/design/observability.md).
+`subscribed` and `unsubscribed` always come in pairs, so their difference is the number of active subscriptions. `latency_seconds` runs from the event's `created_at` to the send, on the server's clock. `replay` is true for events the client missed while away, and false for events published after it subscribed. To tell them apart, a subscription that starts with a replay looks up the newest event once more when an observer is configured.
+
+Invalid input, expired cursors and duplicate events are not reported as failures. Other errors inside the WebSocket integration appear as `closed` with code 1011. Observer methods run synchronously and should only record values. If one raises, ReplayRail logs the exception under the `replayrail` logger and the operation continues. See [docs/design/observability.md](docs/design/observability.md).
 
 ## RestaurantHUB Example
 

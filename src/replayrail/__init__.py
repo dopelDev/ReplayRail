@@ -22,10 +22,21 @@ from .events import (
     replay_event_to_dict,
     validate_event_id,
 )
-from .observer import Failed, Published, Replayed, ReplayRailObserver
+from .observer import (
+    Closed,
+    Delivered,
+    Failed,
+    Published,
+    Replayed,
+    ReplayRailObserver,
+    Subscribed,
+    Unsubscribed,
+)
 from .rail import ReplayRail
 
 __all__ = [
+    "Closed",
+    "Delivered",
     "DuplicateEventConflictError",
     "DuplicateEventError",
     "Failed",
@@ -44,6 +55,8 @@ __all__ = [
     "Replayed",
     "SerializationError",
     "StoreError",
+    "Subscribed",
+    "Unsubscribed",
     "WebSocketDeliveryError",
     "generate_event_id",
     "new_event_from_dict",
