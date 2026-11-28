@@ -2,6 +2,38 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.8 - 2026-11-28
+
+### Fixed
+
+- WebSocket subscriptions that start live (no `last_event_id`, or `$`) no longer miss
+  events published between two reads. The integration resolves `$` once, to the newest
+  event ID, through the store's optional `latest_cursor()`; third-party stores without it
+  keep the previous behavior.
+- `RedisStreamStore.read()` raises `ReplayWindowExpiredError` when a full batch shows that
+  the cursor is older than retained history, as `MemoryEventStore.read()` already did,
+  instead of skipping the trimmed events. The check runs on full batches, so it assumes
+  `max_stream_length` is at least the read limit (`websocket_batch_size` for WebSockets),
+  which holds for the defaults.
+
+### Changed
+
+- `ReplayRailWebSocket.subscribe()` accepts the connection and closes it with a code and
+  a reason instead of letting errors escape: 4400 for an invalid channel or cursor, 4410
+  for a cursor older than retained history, and 1011 for store failures and other server
+  errors, which still raise `WebSocketDeliveryError`. The codes are available as
+  `CLOSE_INVALID_REQUEST`, `CLOSE_REPLAY_WINDOW_EXPIRED` and `CLOSE_INTERNAL_ERROR` in
+  `replayrail.integrations.fastapi`.
+- `WebSocketLike` now requires `close(code, reason)`. Starlette and FastAPI WebSockets
+  already provide it.
+- A disconnect while the initial replay is being sent now ends the subscription instead
+  of continuing into the live loop.
+
+### Added
+
+- `ReplayRail.latest_cursor()`, `MemoryEventStore.latest_cursor()` and
+  `RedisStreamStore.latest_cursor()`.
+
 ## 0.2.7 - 2026-11-28
 
 ### Added
