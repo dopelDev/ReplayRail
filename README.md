@@ -97,7 +97,7 @@ Every event also has a logical `event_id`. Use `event_id` for tracing, deduplica
 
 If `last_event_id` is missing, `ReplayRailConfig.default_start_position` controls startup:
 
-- `latest`: send only new events.
+- `latest`: send only events published after the client connects.
 - `earliest`: replay from the beginning of the channel.
 
 Replay cursors use Redis Stream ID format:
@@ -106,13 +106,61 @@ Replay cursors use Redis Stream ID format:
 <milliseconds>-<sequence>
 ```
 
-The live-only cursor `$` is accepted for blocking reads and WebSocket startup. If a replay cursor is invalid, ReplayRail raises `InvalidCursorError`. If a store can determine that a valid cursor is older than retained history, ReplayRail raises `ReplayWindowExpiredError`.
+The live-only cursor `$` is accepted for blocking reads and WebSocket startup. If a replay cursor is invalid, ReplayRail raises `InvalidCursorError`. If a store can determine that a valid cursor is older than retained history, ReplayRail raises `ReplayWindowExpiredError`. Over a WebSocket, these errors close the connection with a code instead; see [WebSocket Close Codes](#websocket-close-codes).
+
+For `latest`, and for `last_event_id=$`, the WebSocket integration looks up the newest event ID once with `ReplayRail.latest_cursor()` and reads after it, so no event published after the client connects is skipped. Custom stores should implement an async `latest_cursor(channel)` that returns the newest stream ID, or `0-0` for an empty channel. Without it, `latest_cursor()` returns `$`, which a store resolves again on every read, so events published between two reads can be missed.
 
 ## Retention
 
 `ReplayRailConfig.max_stream_length` is passed to stores as the stream `maxlen` retention setting. The Redis backend forwards it to `XADD`; the memory backend applies the same observable trimming behavior for tests and local development.
 
 Clients should treat `last_event_id` as a recovery cursor within the configured retention window, not as a permanent archive pointer. If the cursor falls outside retained history and the backend can identify that condition, replay raises `ReplayWindowExpiredError`.
+
+The check is conservative: a cursor that is exactly the last trimmed event also counts as expired, even though no later event was lost, because the retained history alone cannot tell the two cases apart. While a WebSocket client catches up, the Redis backend checks retention whenever a read returns a full batch. That catches every trimmed cursor as long as `max_stream_length` is at least `websocket_batch_size`, which holds for the defaults (10 000 and 100).
+
+## WebSocket Close Codes
+
+`ReplayRailWebSocket.subscribe()` accepts the connection first. When a subscription cannot continue, it closes the connection with one of these codes and a short reason:
+
+| Code | Reason | Cause | What the client should do |
+|---|---|---|---|
+| `4400` | `invalid_channel`, `invalid_cursor` | The channel name or `last_event_id` is not valid. | Fix the request; retrying it unchanged fails again. |
+| `4410` | `replay_window_expired` | `last_event_id` is older than retained history, at connection time or while catching up. | Reload the current state from your API, then reconnect without `last_event_id`. |
+| `1011` | `store_error`, `internal_error` | The store failed, or another server error happened. | Reconnect with the last processed `event.id`. |
+
+With 4400 and 4410, `subscribe()` returns normally. With 1011 it also raises `WebSocketDeliveryError`, so the server logs the failure. The codes are available as `CLOSE_INVALID_REQUEST`, `CLOSE_REPLAY_WINDOW_EXPIRED` and `CLOSE_INTERNAL_ERROR` in `replayrail.integrations.fastapi`.
+
+A browser client can react to them like this:
+
+```js
+let lastEventId = localStorage.getItem("lastEventId");
+
+function connect() {
+  const query = lastEventId ? `?last_event_id=${lastEventId}` : "";
+  const socket = new WebSocket(`ws://localhost:8000/ws/restaurant:123:orders${query}`);
+
+  socket.onmessage = (message) => {
+    const event = JSON.parse(message.data);
+    // Handle the event, then remember its cursor.
+    lastEventId = event.id;
+    localStorage.setItem("lastEventId", lastEventId);
+  };
+
+  socket.onclose = (close) => {
+    if (close.code === 4400) {
+      return; // Invalid channel or cursor: fix the request instead of retrying it.
+    }
+    if (close.code === 4410) {
+      // Cursor too old: reload the current state from your API, then start live.
+      lastEventId = null;
+      localStorage.removeItem("lastEventId");
+    }
+    setTimeout(connect, 1000); // 1011 or a dropped connection: retry with the cursor.
+  };
+}
+
+connect();
+```
 
 ## Event Envelope
 
@@ -227,6 +275,8 @@ You can use `redis.asyncio` directly. ReplayRail adds reusable application seman
 - `ReplayRail.publish(...)`, `ReplayRail.replay(...)`, and `ReplayRail.read(...)`.
 - FastAPI / Starlette WebSocket integration.
 - Cursor-based recovery with `last_event_id`.
+- WebSocket close codes for invalid requests (4400), expired cursors (4410) and server errors (1011).
+- `ReplayRail.latest_cursor()` for live reads that do not skip events.
 - Basic stream retention through `maxlen`.
 - JSON serialization.
 - Logical `event_id` for tracing and deduplication.
@@ -281,5 +331,5 @@ twine check dist/*
 v0.2 prioritizes correctness and simplicity.
 
 - The WebSocket integration uses one blocking read loop per WebSocket subscription. Future versions may add a local per-channel fanout manager so multiple WebSocket clients subscribed to the same channel share one Redis read loop per process.
-- Replay recovery is bounded by stream retention. ReplayRail can signal expired windows only when the backend can determine that a cursor is older than retained history.
+- Replay recovery is bounded by stream retention. ReplayRail can signal expired windows only when the backend can determine that a cursor is older than retained history. Over a WebSocket, an expired cursor closes the connection with 4410.
 - `actor` and `metadata` are preserved and delivered as audit context, but ReplayRail does not provide a compliance archive or authorization framework.
