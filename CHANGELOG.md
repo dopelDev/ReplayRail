@@ -2,6 +2,23 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.26 - 2026-11-28
+
+### Added
+
+- Added the design of the per-channel fanout in `docs/design/fanout.md`:
+  - one shared read loop per channel, on by default, with `fanout=False` to opt out;
+  - a catch-up and join that keep delivery free of gaps and duplicates;
+  - a bounded queue per subscriber that closes a slow one with the new code 4429
+    `slow_consumer`.
+
+  Nothing is implemented yet.
+
+### Notes
+
+- The design records a known issue that predates it: with the memory store and
+  `websocket_read_block_ms=0`, a live WebSocket subscription stalls the event loop.
+
 ## 0.2.25 - 2026-11-28
 
 ### Added
