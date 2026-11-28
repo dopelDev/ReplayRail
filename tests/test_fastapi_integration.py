@@ -9,7 +9,6 @@ testclient = pytest.importorskip("fastapi.testclient")
 WebSocket = fastapi.WebSocket
 
 from replayrail import ReplayRail, ReplayRailConfig
-from replayrail.errors import InvalidChannelError, InvalidCursorError, ReplayWindowExpiredError
 from replayrail.events import ReplayEvent, utc_now
 from replayrail.integrations.fastapi import ReplayRailWebSocket, event_to_dict
 from replayrail.stores.memory import MemoryEventStore
@@ -157,11 +156,6 @@ def assert_closed_with(exc_info: pytest.ExceptionInfo[Any], code: int) -> None:
     assert len(reason.encode("utf-8")) <= MAX_CLOSE_REASON_BYTES
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=InvalidCursorError,
-    reason="subscribe() lets InvalidCursorError escape instead of closing with 4400",
-)
 def test_invalid_last_event_id_closes_with_4400() -> None:
     client = testclient.TestClient(create_app())
 
@@ -174,11 +168,6 @@ def test_invalid_last_event_id_closes_with_4400() -> None:
     assert_closed_with(exc_info, 4400)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=InvalidChannelError,
-    reason="subscribe() raises InvalidChannelError before accepting instead of closing with 4400",
-)
 def test_invalid_channel_closes_with_4400() -> None:
     client = testclient.TestClient(create_app())
 
@@ -191,11 +180,6 @@ def test_invalid_channel_closes_with_4400() -> None:
     assert_closed_with(exc_info, 4400)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ReplayWindowExpiredError,
-    reason="subscribe() lets ReplayWindowExpiredError escape instead of closing with 4410",
-)
 def test_expired_last_event_id_closes_with_4410() -> None:
     client = testclient.TestClient(
         create_app(

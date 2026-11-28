@@ -322,3 +322,26 @@ async def test_rail_healthcheck_returns_true_for_store_without_healthcheck() -> 
     rail = ReplayRail(StoreWithoutHealthcheck())
 
     assert await rail.healthcheck() is True
+
+
+@pytest.mark.asyncio
+async def test_latest_cursor_uses_the_store() -> None:
+    rail = ReplayRail(MemoryEventStore())
+    newest = await rail.publish(channel="orders", event_type="order.created", payload={})
+
+    assert await rail.latest_cursor("orders") == newest.id
+
+
+@pytest.mark.asyncio
+async def test_latest_cursor_is_live_cursor_for_store_without_latest_cursor() -> None:
+    rail = ReplayRail(StoreWithoutHealthcheck())
+
+    assert await rail.latest_cursor("orders") == "$"
+
+
+@pytest.mark.asyncio
+async def test_latest_cursor_validates_channel() -> None:
+    rail = ReplayRail(MemoryEventStore())
+
+    with pytest.raises(InvalidChannelError):
+        await rail.latest_cursor("orders!")

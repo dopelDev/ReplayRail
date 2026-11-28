@@ -127,6 +127,20 @@ class ReplayRail:
             limit=resolved_limit,
         )
 
+    async def latest_cursor(self, channel: str) -> str:
+        """Return a cursor from which ``read()`` yields only events published from now on.
+
+        Stores that implement ``latest_cursor(channel)`` return the ID of the newest event,
+        or ``"0-0"`` for an empty channel. Other stores get ``"$"``, which a store resolves
+        on each read, so events published between two reads can be missed.
+        """
+        validate_channel(channel)
+        store_latest_cursor = getattr(self.store, "latest_cursor", None)
+        if store_latest_cursor is None:
+            return "$"
+        cursor: str = await store_latest_cursor(channel)
+        return cursor
+
     async def close(self) -> None:
         await self.store.close()
 

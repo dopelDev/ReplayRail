@@ -81,6 +81,22 @@ async def test_read_after_trimmed_cursor_raises() -> None:
 
 
 @pytest.mark.asyncio
+async def test_latest_cursor_is_zero_for_empty_channel() -> None:
+    store = MemoryEventStore()
+
+    assert await store.latest_cursor("orders") == "0-0"
+
+
+@pytest.mark.asyncio
+async def test_latest_cursor_is_newest_event_id() -> None:
+    store = MemoryEventStore()
+    await store.publish(NewEvent(channel="orders", type="one", payload={}))
+    newest = await store.publish(NewEvent(channel="orders", type="two", payload={}))
+
+    assert await store.latest_cursor("orders") == newest.id
+
+
+@pytest.mark.asyncio
 async def test_replay_after_live_cursor_returns_empty() -> None:
     store = MemoryEventStore()
     await store.publish(NewEvent(channel="orders", type="one", payload={}))

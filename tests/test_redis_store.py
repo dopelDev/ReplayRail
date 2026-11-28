@@ -176,12 +176,6 @@ async def test_replay_after_trimmed_cursor_raises(redis_store: RedisStreamStore)
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,
-    reason="RedisStreamStore.read() skips trimmed events instead of raising "
-    "ReplayWindowExpiredError like MemoryEventStore.read()",
-)
 async def test_read_after_trimmed_cursor_raises(redis_store: RedisStreamStore) -> None:
     first = await redis_store.publish(
         NewEvent(channel="orders", type="one", payload={}),
@@ -201,6 +195,19 @@ async def test_read_after_trimmed_cursor_raises(redis_store: RedisStreamStore) -
 
     with pytest.raises(ReplayWindowExpiredError):
         await redis_store.read("orders", after=first.id, block_ms=None, limit=2)
+
+
+@pytest.mark.asyncio
+async def test_latest_cursor_is_zero_for_empty_channel(redis_store: RedisStreamStore) -> None:
+    assert await redis_store.latest_cursor("orders") == "0-0"
+
+
+@pytest.mark.asyncio
+async def test_latest_cursor_is_newest_event_id(redis_store: RedisStreamStore) -> None:
+    await redis_store.publish(NewEvent(channel="orders", type="one", payload={}))
+    newest = await redis_store.publish(NewEvent(channel="orders", type="two", payload={}))
+
+    assert await redis_store.latest_cursor("orders") == newest.id
 
 
 @pytest.mark.asyncio

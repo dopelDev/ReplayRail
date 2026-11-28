@@ -137,6 +137,10 @@ class MemoryEventStore:
                 except TimeoutError:
                     return []
 
+    async def latest_cursor(self, channel: str) -> str:
+        self._ensure_open()
+        return self._latest_id(channel) or "0-0"
+
     async def close(self) -> None:
         self._closed = True
         for condition in self._conditions.values():

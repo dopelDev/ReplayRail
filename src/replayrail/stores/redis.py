@@ -220,7 +220,25 @@ class RedisStreamStore:
         events: list[ReplayEvent] = []
         for _stream_name, rows in response:
             events.extend(self._fields_to_event(stream_id, fields) for stream_id, fields in rows)
+        if after != "$" and len(events) >= limit:
+            # A full batch means the reader is behind. Check that its cursor was not
+            # trimmed, which XREAD would otherwise skip without any error.
+            await self._raise_if_cursor_trimmed(channel, after, operation="read")
         return events
+
+    async def latest_cursor(self, channel: str) -> str:
+        stream_key = self.stream_key(channel)
+        try:
+            rows = await self._client.xrevrange(stream_key, max="+", min="-", count=1)
+        except Exception as exc:
+            raise StoreError(
+                "Redis latest cursor lookup failed",
+                operation="latest_cursor",
+                channel=channel,
+            ) from exc
+        if not rows:
+            return "0-0"
+        return _decode(rows[0][0])
 
     async def close(self) -> None:
         close = getattr(self._client, "aclose", None) or getattr(self._client, "close", None)
@@ -234,7 +252,13 @@ class RedisStreamStore:
         await self._client.ping()
         return True
 
-    async def _raise_if_cursor_trimmed(self, channel: str, after: str | None) -> None:
+    async def _raise_if_cursor_trimmed(
+        self,
+        channel: str,
+        after: str | None,
+        *,
+        operation: str = "replay",
+    ) -> None:
         if after is None or after == "0-0":
             return
         try:
@@ -246,8 +270,8 @@ class RedisStreamStore:
             )
         except Exception as exc:
             raise StoreError(
-                "Redis replay failed",
-                operation="replay",
+                f"Redis {operation} failed",
+                operation=operation,
                 channel=channel,
                 after=after,
                 limit=1,

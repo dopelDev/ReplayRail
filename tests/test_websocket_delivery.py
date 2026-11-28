@@ -1,7 +1,6 @@
 """Delivery tests that drive ReplayRailWebSocket.subscribe() with a fake WebSocket.
 
-The xfail tests describe the WebSocket contract agreed for ReplayRail 0.2.x and fail until
-the integration implements it:
+They cover the WebSocket contract agreed for ReplayRail 0.2.x:
 
 - live reads never resume from "$", so an event published between two reads is delivered;
 - a cursor that falls out of retention during live reads closes the connection with 4410;
@@ -124,6 +123,15 @@ class TrimBeforeFirstRead(ReadHookStore):
             )
 
 
+class WithoutLatestCursor(ReadHookStore):
+    """Hides latest_cursor(), like a third-party store written before it existed."""
+
+    def __getattr__(self, name: str) -> Any:
+        if name == "latest_cursor":
+            raise AttributeError(name)
+        return super().__getattr__(name)
+
+
 class FailingReplayStore(MemoryEventStore):
     async def replay(
         self,
@@ -184,11 +192,6 @@ def order_created() -> NewEvent:
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="the live loop reads from '$' again after an empty read and misses the event",
-)
 async def test_event_published_between_reads_is_delivered_with_memory_store() -> None:
     store = PublishAfterFirstEmptyRead(MemoryEventStore(), order_created())
     websocket = FakeWebSocket()
@@ -200,11 +203,6 @@ async def test_event_published_between_reads_is_delivered_with_memory_store() ->
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="the live loop calls XREAD with '$' again after an empty read and misses the event",
-)
 async def test_event_published_between_reads_is_delivered_with_redis_store(
     redis_event_store: RedisStreamStore,
 ) -> None:
@@ -218,11 +216,6 @@ async def test_event_published_between_reads_is_delivered_with_redis_store(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(
-    strict=True,
-    raises=WebSocketDeliveryError,
-    reason="a cursor trimmed during live reads ends in WebSocketDeliveryError, not a 4410 close",
-)
 async def test_cursor_trimmed_during_live_reads_closes_with_4410() -> None:
     store = TrimBeforeFirstRead(MemoryEventStore(), channel="orders", count=3, maxlen=2)
     rail = make_rail(store)
@@ -236,11 +229,6 @@ async def test_cursor_trimmed_during_live_reads_closes_with_4410() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(
-    strict=True,
-    raises=StoreError,
-    reason="a store failure during the initial replay escapes subscribe() without a 1011 close",
-)
 async def test_store_failure_during_initial_replay_closes_with_1011() -> None:
     websocket = FakeWebSocket()
 
@@ -256,11 +244,6 @@ async def test_store_failure_during_initial_replay_closes_with_1011() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="a store failure during live reads raises WebSocketDeliveryError without a 1011 close",
-)
 async def test_store_failure_during_live_reads_closes_with_1011() -> None:
     websocket = FakeWebSocket()
 
@@ -272,3 +255,14 @@ async def test_store_failure_during_live_reads_closes_with_1011() -> None:
 
     assert close_codes(websocket) == [1011]
     assert_close_reasons_fit(websocket)
+
+
+@pytest.mark.asyncio
+async def test_store_without_latest_cursor_starts_live_reads_from_dollar() -> None:
+    store = WithoutLatestCursor(MemoryEventStore(), reads=1)
+    websocket = FakeWebSocket()
+
+    await ReplayRailWebSocket(make_rail(store)).subscribe(websocket, channel="orders")
+
+    assert store.read_cursors[0] == "$"
+    assert websocket.closed == []
