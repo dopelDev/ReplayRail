@@ -75,6 +75,8 @@ docker compose up -d redis
 uvicorn examples.fastapi_app:app --reload
 ```
 
+uvicorn needs a WebSocket library to serve WebSockets. The `dev` extra includes `websockets`; in your own application, install `uvicorn[standard]`, or install `websockets` or `wsproto`. Without one, uvicorn answers the WebSocket handshake with 404 and logs "No supported WebSocket library detected".
+
 Publish a test event:
 
 ```bash

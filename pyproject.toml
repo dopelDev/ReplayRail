@@ -38,7 +38,8 @@ Issues = "https://github.com/dopelDev/ReplayRail/issues"
 [project.optional-dependencies]
 redis = ["redis>=5"]
 fastapi = ["fastapi>=0.100", "starlette>=0.27"]
-# Exact versions that passed the Docker gate on Python 3.14 (2026-11-27).
+# Exact versions that passed the Docker gate on Python 3.14 (2026-11-27; websockets,
+# which uvicorn needs to serve WebSockets, added 2026-11-28).
 # constraints-dev.txt pins their transitive dependencies for the gate as well.
 dev = [
   "build==1.6.1",
@@ -48,7 +49,8 @@ dev = [
   "mypy==2.4.1",
   "httpx==0.29.0",
   "twine==7.0.0",
-  "uvicorn==0.54.0"
+  "uvicorn==0.54.0",
+  "websockets==17.4"
 ]
 
 [build-system]
@@ -67,4 +69,7 @@ strict = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+# The repository root, so tests can import examples/ the way uvicorn does.
+pythonpath = ["."]
 testpaths = ["tests"]

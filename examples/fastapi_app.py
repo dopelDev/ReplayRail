@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 import redis.asyncio as redis
@@ -19,7 +21,15 @@ rail = ReplayRail(
     config=config,
 )
 websocket_adapter = ReplayRailWebSocket(rail)
-app = FastAPI()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    yield
+    await rail.close()
+
+
+app = FastAPI(lifespan=lifespan)
 
 
 @app.post("/events/{channel:path}")
@@ -44,8 +54,3 @@ async def publish_event(channel: str, body: dict[str, Any]) -> dict[str, Any]:
 @app.websocket("/ws/{channel:path}")
 async def websocket_endpoint(websocket: WebSocket, channel: str) -> None:
     await websocket_adapter.subscribe(websocket, channel=channel)
-
-
-@app.on_event("shutdown")
-async def shutdown() -> None:
-    await rail.close()
