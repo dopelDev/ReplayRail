@@ -2,6 +2,17 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.22 - 2026-11-28
+
+### Added
+
+- `ReplayRailWebSocket(rail, authorize=fn)`: an authorization hook called as
+  `fn(websocket, channel)` before the connection is accepted, as a plain function or a
+  coroutine. If it returns false, the connection closes with the new code 4403
+  `forbidden` (`CLOSE_FORBIDDEN`); if it raises, the connection closes with 1011. An
+  invalid channel is rejected before the hook runs, and a denied client never reaches the
+  store.
+
 ## 0.2.21 - 2026-11-28
 
 ### Added
