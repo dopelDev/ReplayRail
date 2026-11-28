@@ -43,6 +43,15 @@ python -m build --dependency-constraints-txt constraints-build.txt
 twine check dist/*
 ```
 
+## Refreshing The Locks
+
+`constraints-dev.txt` and `constraints-build.txt` pin what the gate tested. Refresh them:
+
+- before a version that will be published to PyPI, such as 0.3.0;
+- when a dependency needs a security or compatibility update.
+
+Each file's header says how to regenerate it. Refresh both in their own commit, with the gate green, and expect the first gate afterwards to download every dependency again, about 60 index requests to PyPI. Deprecation warnings fail the tests (`filterwarnings` in `pyproject.toml`), so a refresh that brings a new deprecation shows up in that gate.
+
 ## Release Steps
 
 1. Update the version in `pyproject.toml`.
