@@ -13,7 +13,7 @@ pip install replayrail
 pip install "replayrail[redis,fastapi]"
 ```
 
-For Local development:
+For Local developmet:
 
 ```bash
 pip install -e ".[redis,fastapi,dev]"
