@@ -9,6 +9,7 @@ testclient = pytest.importorskip("fastapi.testclient")
 WebSocket = fastapi.WebSocket
 
 from replayrail import ReplayRail, ReplayRailConfig
+from replayrail.errors import InvalidChannelError, InvalidCursorError, ReplayWindowExpiredError
 from replayrail.events import ReplayEvent, utc_now
 from replayrail.integrations.fastapi import ReplayRailWebSocket, event_to_dict
 from replayrail.stores.memory import MemoryEventStore
@@ -143,3 +144,76 @@ def test_event_to_dict_includes_event_id() -> None:
     data = event_to_dict(event)
 
     assert data["event_id"] == "evt_123"
+
+
+# RFC 6455: a control frame carries at most 125 bytes, 2 of them the close code.
+MAX_CLOSE_REASON_BYTES = 123
+
+
+def assert_closed_with(exc_info: pytest.ExceptionInfo[Any], code: int) -> None:
+    assert exc_info.value.code == code
+    reason = exc_info.value.reason
+    assert reason
+    assert len(reason.encode("utf-8")) <= MAX_CLOSE_REASON_BYTES
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=InvalidCursorError,
+    reason="subscribe() lets InvalidCursorError escape instead of closing with 4400",
+)
+def test_invalid_last_event_id_closes_with_4400() -> None:
+    client = testclient.TestClient(create_app())
+
+    with (
+        client.websocket_connect("/ws/orders?last_event_id=not-a-cursor") as websocket,
+        pytest.raises(fastapi.WebSocketDisconnect) as exc_info,
+    ):
+        websocket.receive_json()
+
+    assert_closed_with(exc_info, 4400)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=InvalidChannelError,
+    reason="subscribe() raises InvalidChannelError before accepting instead of closing with 4400",
+)
+def test_invalid_channel_closes_with_4400() -> None:
+    client = testclient.TestClient(create_app())
+
+    with (
+        client.websocket_connect("/ws/orders!") as websocket,
+        pytest.raises(fastapi.WebSocketDisconnect) as exc_info,
+    ):
+        websocket.receive_json()
+
+    assert_closed_with(exc_info, 4400)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=ReplayWindowExpiredError,
+    reason="subscribe() lets ReplayWindowExpiredError escape instead of closing with 4410",
+)
+def test_expired_last_event_id_closes_with_4410() -> None:
+    client = testclient.TestClient(
+        create_app(
+            ReplayRailConfig(
+                websocket_read_block_ms=100,
+                websocket_batch_size=10,
+                max_stream_length=2,
+            )
+        )
+    )
+    first = client.post("/events/orders", json={"type": "one", "payload": {}}).json()["id"]
+    client.post("/events/orders", json={"type": "two", "payload": {}})
+    client.post("/events/orders", json={"type": "three", "payload": {}})
+
+    with (
+        client.websocket_connect(f"/ws/orders?last_event_id={first}") as websocket,
+        pytest.raises(fastapi.WebSocketDisconnect) as exc_info,
+    ):
+        websocket.receive_json()
+
+    assert_closed_with(exc_info, 4410)

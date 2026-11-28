@@ -70,6 +70,17 @@ async def test_replay_after_trimmed_cursor_raises() -> None:
 
 
 @pytest.mark.asyncio
+async def test_read_after_trimmed_cursor_raises() -> None:
+    store = MemoryEventStore()
+    first = await store.publish(NewEvent(channel="orders", type="one", payload={}), maxlen=2)
+    await store.publish(NewEvent(channel="orders", type="two", payload={}), maxlen=2)
+    await store.publish(NewEvent(channel="orders", type="three", payload={}), maxlen=2)
+
+    with pytest.raises(ReplayWindowExpiredError):
+        await store.read("orders", after=first.id, block_ms=0, limit=2)
+
+
+@pytest.mark.asyncio
 async def test_replay_after_live_cursor_returns_empty() -> None:
     store = MemoryEventStore()
     await store.publish(NewEvent(channel="orders", type="one", payload={}))
