@@ -1,6 +1,6 @@
 # Design: Per-Channel Fanout
 
-Status: approved on 2026-11-28, not implemented yet. This is step 3 of `ROADMAP.md`.
+Status: approved on 2026-11-28 and implemented in 0.2.28. This is step 3 of `ROADMAP.md`.
 
 ## Goals
 

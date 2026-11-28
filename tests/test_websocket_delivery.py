@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 from uuid import uuid4
 
@@ -28,7 +28,7 @@ from replayrail import (
     Subscribed,
     Unsubscribed,
 )
-from replayrail.errors import StoreError, WebSocketDeliveryError
+from replayrail.errors import ReplayRailError, StoreError, WebSocketDeliveryError
 from replayrail.events import NewEvent, ReplayEvent
 from replayrail.integrations.fastapi import ReplayRailWebSocket
 from replayrail.stores.memory import MemoryEventStore
@@ -215,6 +215,11 @@ def make_rail(store: Any, observer: ReplayRailObserver | None = None, **config: 
     return ReplayRail(store, config=ReplayRailConfig(**settings), observer=observer)
 
 
+# Runs a test with fanout on (the default) and off, so both delivery paths keep the
+# same contract.
+both_modes = pytest.mark.parametrize("fanout", [True, False], ids=["fanout", "alone"])
+
+
 class PublishBeforeRead(ReadHookStore):
     """Publishes events right before the given reads and keeps what it published."""
 
@@ -268,37 +273,44 @@ async def wait_for_reads(store: ReadHookStore, count: int) -> None:
 
 
 @pytest.mark.asyncio
-async def test_event_published_between_reads_is_delivered_with_memory_store() -> None:
+@both_modes
+async def test_event_published_between_reads_is_delivered_with_memory_store(fanout: bool) -> None:
     store = PublishAfterFirstEmptyRead(MemoryEventStore(), order_created())
     websocket = FakeWebSocket()
 
-    await ReplayRailWebSocket(make_rail(store)).subscribe(websocket, channel="orders")
+    adapter = ReplayRailWebSocket(make_rail(store), fanout=fanout)
+    await adapter.subscribe(websocket, channel="orders")
 
     assert [event["type"] for event in websocket.sent] == ["order.created"]
     assert "$" not in store.read_cursors[1:]
 
 
 @pytest.mark.asyncio
+@both_modes
 async def test_event_published_between_reads_is_delivered_with_redis_store(
     redis_event_store: RedisStreamStore,
+    fanout: bool,
 ) -> None:
     store = PublishAfterFirstEmptyRead(redis_event_store, order_created())
     websocket = FakeWebSocket()
 
-    await ReplayRailWebSocket(make_rail(store)).subscribe(websocket, channel="orders")
+    adapter = ReplayRailWebSocket(make_rail(store), fanout=fanout)
+    await adapter.subscribe(websocket, channel="orders")
 
     assert [event["type"] for event in websocket.sent] == ["order.created"]
     assert "$" not in store.read_cursors[1:]
 
 
 @pytest.mark.asyncio
-async def test_cursor_trimmed_during_live_reads_closes_with_4410() -> None:
+@both_modes
+async def test_cursor_trimmed_during_live_reads_closes_with_4410(fanout: bool) -> None:
     store = TrimBeforeFirstRead(MemoryEventStore(), channel="orders", count=3, maxlen=2)
     rail = make_rail(store)
     first = await rail.publish(channel="orders", event_type="order.created", payload={})
     websocket = FakeWebSocket()
 
-    await ReplayRailWebSocket(rail).subscribe(websocket, channel="orders", last_event_id=first.id)
+    adapter = ReplayRailWebSocket(rail, fanout=fanout)
+    await adapter.subscribe(websocket, channel="orders", last_event_id=first.id)
 
     assert close_codes(websocket) == [4410]
     assert_close_reasons_fit(websocket)
@@ -320,11 +332,12 @@ async def test_store_failure_during_initial_replay_closes_with_1011() -> None:
 
 
 @pytest.mark.asyncio
-async def test_store_failure_during_live_reads_closes_with_1011() -> None:
+@both_modes
+async def test_store_failure_during_live_reads_closes_with_1011(fanout: bool) -> None:
     websocket = FakeWebSocket()
 
     with pytest.raises(WebSocketDeliveryError):
-        await ReplayRailWebSocket(make_rail(FailingReadStore())).subscribe(
+        await ReplayRailWebSocket(make_rail(FailingReadStore()), fanout=fanout).subscribe(
             websocket,
             channel="orders",
         )
@@ -371,11 +384,12 @@ async def test_store_failure_before_accepting_still_closes_with_1011() -> None:
 
 
 @pytest.mark.asyncio
-async def test_idle_subscription_stops_reading_when_the_client_disconnects() -> None:
+@both_modes
+async def test_idle_subscription_stops_reading_when_the_client_disconnects(fanout: bool) -> None:
     store = ReadHookStore(MemoryEventStore(), reads=1000)
     websocket = ScriptedReceiveWebSocket()
     subscription = asyncio.create_task(
-        ReplayRailWebSocket(make_rail(store)).subscribe(websocket, channel="orders")
+        ReplayRailWebSocket(make_rail(store), fanout=fanout).subscribe(websocket, channel="orders")
     )
     await wait_for_reads(store, 2)
 
@@ -389,14 +403,15 @@ async def test_idle_subscription_stops_reading_when_the_client_disconnects() -> 
 
 
 @pytest.mark.asyncio
-async def test_memory_live_reads_with_block_ms_zero_wait_for_events() -> None:
+@both_modes
+async def test_memory_live_reads_with_block_ms_zero_wait_for_events(fanout: bool) -> None:
     # Each read waits until an event arrives. If a read returned at once instead, the
     # reads would spin without yielding until the hook ends the subscription.
     store = ReadHookStore(MemoryEventStore(), reads=50)
     websocket = ScriptedReceiveWebSocket()
     rail = make_rail(store, websocket_read_block_ms=0)
     subscription = asyncio.create_task(
-        ReplayRailWebSocket(rail).subscribe(websocket, channel="orders")
+        ReplayRailWebSocket(rail, fanout=fanout).subscribe(websocket, channel="orders")
     )
     await wait_for_reads(store, 1)
 
@@ -461,14 +476,16 @@ async def test_control_query_parameter_other_than_1_keeps_them_off() -> None:
 
 
 @pytest.mark.asyncio
-async def test_replay_complete_follows_a_backlog_larger_than_one_batch() -> None:
+@both_modes
+async def test_replay_complete_follows_a_backlog_larger_than_one_batch(fanout: bool) -> None:
     inner = MemoryEventStore()
     backlog = [await inner.publish(order_created()) for _ in range(3)]
     store = PublishBeforeRead(inner, reads=2, before={2: [order_created()]})
     websocket = with_control(FakeWebSocket())
 
     rail = make_rail(store, default_replay_limit=2, websocket_batch_size=2)
-    await ReplayRailWebSocket(rail).subscribe(websocket, channel="orders", last_event_id="0-0")
+    adapter = ReplayRailWebSocket(rail, fanout=fanout)
+    await adapter.subscribe(websocket, channel="orders", last_event_id="0-0")
 
     assert summary(websocket) == [
         *(f"event:{event.id}" for event in backlog),
@@ -478,14 +495,18 @@ async def test_replay_complete_follows_a_backlog_larger_than_one_batch() -> None
 
 
 @pytest.mark.asyncio
-async def test_replay_complete_separates_backlog_and_newer_events_in_one_batch() -> None:
+@both_modes
+async def test_replay_complete_separates_backlog_and_newer_events_in_one_batch(
+    fanout: bool,
+) -> None:
     inner = MemoryEventStore()
     backlog = [await inner.publish(order_created()) for _ in range(2)]
     store = PublishBeforeRead(inner, reads=1, before={1: [order_created()]})
     websocket = with_control(FakeWebSocket())
 
     rail = make_rail(store, default_replay_limit=1, websocket_batch_size=2)
-    await ReplayRailWebSocket(rail).subscribe(websocket, channel="orders", last_event_id="0-0")
+    adapter = ReplayRailWebSocket(rail, fanout=fanout)
+    await adapter.subscribe(websocket, channel="orders", last_event_id="0-0")
 
     assert summary(websocket) == [
         f"event:{backlog[0].id}",
@@ -496,13 +517,15 @@ async def test_replay_complete_separates_backlog_and_newer_events_in_one_batch()
 
 
 @pytest.mark.asyncio
-async def test_replay_complete_comes_first_on_a_live_start() -> None:
+@both_modes
+async def test_replay_complete_comes_first_on_a_live_start(fanout: bool) -> None:
     inner = MemoryEventStore()
     existing = await inner.publish(order_created())
     store = PublishBeforeRead(inner, reads=1, before={1: [order_created()]})
     websocket = with_control(FakeWebSocket())
 
-    await ReplayRailWebSocket(make_rail(store)).subscribe(websocket, channel="orders")
+    adapter = ReplayRailWebSocket(make_rail(store), fanout=fanout)
+    await adapter.subscribe(websocket, channel="orders")
 
     assert summary(websocket) == [
         f"replay_complete:{existing.id}",
@@ -791,14 +814,17 @@ async def test_live_subscription_reports_subscribed_delivered_and_unsubscribed()
 
 
 @pytest.mark.asyncio
-async def test_delivered_marks_the_backlog_as_replay_and_newer_events_as_live() -> None:
+@both_modes
+async def test_delivered_marks_the_backlog_as_replay_and_newer_events_as_live(
+    fanout: bool,
+) -> None:
     observer = WebSocketObserver()
     inner = MemoryEventStore()
     await inner.publish(order_created())
     await inner.publish(order_created())
     store = PublishBeforeRead(inner, reads=1, before={1: [order_created()]})
 
-    await ReplayRailWebSocket(make_rail(store, observer)).subscribe(
+    await ReplayRailWebSocket(make_rail(store, observer), fanout=fanout).subscribe(
         FakeWebSocket(),
         channel="orders",
         last_event_id="0-0",
@@ -876,17 +902,462 @@ async def test_a_store_failure_reports_failed_once_then_closed_and_unsubscribed(
 
 
 @pytest.mark.asyncio
-async def test_an_observer_adds_one_cursor_lookup_to_replay_starts() -> None:
+@pytest.mark.parametrize(
+    ("fanout", "plain_calls", "observed_calls"),
+    [
+        # Joining the shared loop starts it with one more lookup, observer or not.
+        (True, ["replay", "latest_cursor"], ["latest_cursor", "replay", "latest_cursor"]),
+        (False, ["replay"], ["latest_cursor", "replay"]),
+    ],
+    ids=["fanout", "alone"],
+)
+async def test_an_observer_adds_one_cursor_lookup_to_replay_starts(
+    fanout: bool,
+    plain_calls: list[str],
+    observed_calls: list[str],
+) -> None:
     plain = CountingStore()
     observed = CountingStore()
 
     for store, observer in ((plain, None), (observed, WebSocketObserver())):
         rail = make_rail(ReadHookStore(store, reads=0), observer)
-        await ReplayRailWebSocket(rail).subscribe(
+        await ReplayRailWebSocket(rail, fanout=fanout).subscribe(
             FakeWebSocket(),
             channel="orders",
             last_event_id="0-0",
         )
 
-    assert plain.calls == ["replay"]
-    assert observed.calls == ["latest_cursor", "replay"]
+    assert plain.calls == plain_calls
+    assert observed.calls == observed_calls
+
+
+# Fanout: subscriptions to one channel share a read loop (docs/design/fanout.md).
+
+
+class ConcurrentReads(ReadHookStore):
+    """Records the most reads in progress at once, optionally without latest_cursor()."""
+
+    def __init__(self, inner: Any, *, latest_cursor: bool = True) -> None:
+        super().__init__(inner, reads=10_000)
+        self.has_latest_cursor = latest_cursor
+        self.in_flight = 0
+        self.most_in_flight = 0
+
+    def __getattr__(self, name: str) -> Any:
+        if name == "latest_cursor" and not self.has_latest_cursor:
+            raise AttributeError(name)
+        return super().__getattr__(name)
+
+    async def read(
+        self,
+        channel: str,
+        *,
+        after: str,
+        block_ms: int | None,
+        limit: int,
+    ) -> list[ReplayEvent]:
+        self.in_flight += 1
+        self.most_in_flight = max(self.most_in_flight, self.in_flight)
+        try:
+            return await super().read(channel, after=after, block_ms=block_ms, limit=limit)
+        finally:
+            self.in_flight -= 1
+
+
+class GatedReads(ReadHookStore):
+    """Holds each read at ``gate`` while it is closed; with ``fail``, the read then fails."""
+
+    def __init__(self, inner: Any, *, fail: bool = False) -> None:
+        super().__init__(inner, reads=10_000)
+        self.gate = asyncio.Event()
+        self.gate.set()
+        self.fail = fail
+
+    async def before_read(self, number: int) -> None:
+        del number
+        await self.gate.wait()
+        if self.fail:
+            raise StoreError("read failed", operation="read", channel="orders")
+
+
+class ReplayHooks(ReadHookStore):
+    """Runs hooks before and after given replay calls, counted from 1."""
+
+    def __init__(self, inner: Any) -> None:
+        super().__init__(inner, reads=10_000)
+        self.replays = 0
+        self.before: dict[int, Callable[[], Awaitable[None]]] = {}
+        self.after: dict[int, Callable[[], Awaitable[None]]] = {}
+
+    async def replay(self, channel: str, *, after: str | None, limit: int) -> list[ReplayEvent]:
+        self.replays += 1
+        number = self.replays
+        if number in self.before:
+            await self.before[number]()
+        events: list[ReplayEvent] = await self.inner.replay(channel, after=after, limit=limit)
+        if number in self.after:
+            await self.after[number]()
+        return events
+
+
+class PhantomTarget(ReadHookStore):
+    """Its first latest_cursor() names an event that never arrives; later ones are real."""
+
+    def __init__(self, inner: Any, *, reads: int) -> None:
+        super().__init__(inner, reads=reads)
+        self.lookups = 0
+
+    async def latest_cursor(self, channel: str) -> str:
+        self.lookups += 1
+        if self.lookups == 1:
+            return "9999999999999-0"
+        cursor: str = await self.inner.latest_cursor(channel)
+        return cursor
+
+
+class BlockingSendWebSocket(ScriptedReceiveWebSocket):
+    """A client that stopped reading: each send waits until ``release`` is set."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = asyncio.Event()
+
+    async def send_json(self, data: Any) -> None:
+        await super().send_json(data)
+        await self.release.wait()
+
+
+class HookedAcceptWebSocket(ScriptedReceiveWebSocket):
+    """Runs ``on_accept`` while the connection is being accepted."""
+
+    def __init__(self, on_accept: Callable[[], Awaitable[None]]) -> None:
+        super().__init__()
+        self.on_accept = on_accept
+
+    async def accept(self) -> None:
+        await super().accept()
+        await self.on_accept()
+
+
+async def wait_until(condition: Callable[[], bool], what: str) -> None:
+    for _ in range(200):
+        if condition():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"timed out waiting for {what}")
+
+
+async def disconnect(*websockets: ScriptedReceiveWebSocket) -> None:
+    for websocket in websockets:
+        await websocket.incoming.put({"type": "websocket.disconnect", "code": 1000})
+
+
+def event_lines(events: list[ReplayEvent]) -> list[str]:
+    return [f"event:{event.id}" for event in events]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("fanout", "latest_cursor", "reads_at_once"),
+    [(True, True, 1), (False, True, 2), (True, False, 2)],
+    ids=["fanout", "alone", "without-latest-cursor"],
+)
+async def test_subscribers_of_a_channel_share_one_read_loop(
+    fanout: bool,
+    latest_cursor: bool,
+    reads_at_once: int,
+) -> None:
+    inner = MemoryEventStore()
+    store = ConcurrentReads(inner, latest_cursor=latest_cursor)
+    adapter = ReplayRailWebSocket(make_rail(store), fanout=fanout)
+    first, second = ScriptedReceiveWebSocket(), ScriptedReceiveWebSocket()
+    # A concrete cursor: a live start on a store without latest_cursor() reads after "$",
+    # which can miss events published between two reads.
+    subscriptions = [
+        asyncio.create_task(adapter.subscribe(websocket, channel="orders", last_event_id="0-0"))
+        for websocket in (first, second)
+    ]
+    await wait_for_reads(store, 2)
+
+    published = [await inner.publish(order_created()) for _ in range(3)]
+    await wait_until(lambda: len(first.sent) == len(second.sent) == 3, "three events each")
+    await disconnect(first, second)
+    await asyncio.wait_for(asyncio.gather(*subscriptions), timeout=1)
+
+    assert summary(first) == summary(second) == event_lines(published)
+    assert store.most_in_flight == reads_at_once
+
+
+@pytest.mark.asyncio
+async def test_a_reconnecting_subscriber_catches_up_then_follows_the_shared_loop() -> None:
+    inner = MemoryEventStore()
+    backlog = [await inner.publish(order_created()) for _ in range(15)]
+    store = ReplayHooks(inner)
+    published: list[ReplayEvent] = []
+
+    async def publish() -> None:
+        published.append(await inner.publish(order_created()))
+
+    async def publish_and_let_the_loop_read_it() -> None:
+        await publish()
+        await asyncio.sleep(0.05)
+
+    # Replay 1 is the initial one and comes back full, so replay 2 continues the catch-up.
+    store.before[2] = publish
+    # Replay 2 comes back short; the loop reads one more event before the join.
+    store.after[2] = publish_and_let_the_loop_read_it
+    # Replay 3 fills the gap, and also returns an event that the loop queues later.
+    store.before[3] = publish
+    rail = make_rail(store, default_replay_limit=10, websocket_batch_size=10)
+    adapter = ReplayRailWebSocket(rail)
+    live, returning = ScriptedReceiveWebSocket(), ScriptedReceiveWebSocket()
+    subscriptions = [asyncio.create_task(adapter.subscribe(live, channel="orders"))]
+    await wait_for_reads(store, 1)
+
+    subscriptions.append(
+        asyncio.create_task(adapter.subscribe(returning, channel="orders", last_event_id="0-0"))
+    )
+    await wait_until(lambda: len(live.sent) == 3, "the live subscriber to get three events")
+    await publish()
+    await wait_until(lambda: len(returning.sent) == 19, "the returning subscriber to catch up")
+    await disconnect(live, returning)
+    await asyncio.wait_for(asyncio.gather(*subscriptions), timeout=1)
+
+    assert summary(returning) == event_lines(backlog + published)
+    assert summary(live) == event_lines(published)
+    assert store.replays == 3
+
+
+@pytest.mark.asyncio
+async def test_a_large_backlog_does_not_make_a_subscriber_slow() -> None:
+    inner = MemoryEventStore()
+    backlog = [await inner.publish(order_created()) for _ in range(6)]
+    store = ReplayHooks(inner)
+    published: list[ReplayEvent] = []
+
+    async def publish_while_catching_up() -> None:
+        published.extend([await inner.publish(order_created()) for _ in range(3)])
+        await asyncio.sleep(0.05)
+
+    # The loop reads three live events while the subscriber is still catching up. Had
+    # the subscriber joined first, they would overflow its queue of two.
+    store.before[2] = publish_while_catching_up
+    rail = make_rail(
+        store,
+        default_replay_limit=2,
+        websocket_batch_size=2,
+        websocket_fanout_queue_size=2,
+    )
+    adapter = ReplayRailWebSocket(rail)
+    live, returning = ScriptedReceiveWebSocket(), ScriptedReceiveWebSocket()
+    subscriptions = [asyncio.create_task(adapter.subscribe(live, channel="orders"))]
+    await wait_for_reads(store, 1)
+
+    subscriptions.append(
+        asyncio.create_task(adapter.subscribe(returning, channel="orders", last_event_id="0-0"))
+    )
+    await wait_until(lambda: len(returning.sent) == 9, "the returning subscriber to catch up")
+    published.append(await inner.publish(order_created()))
+    await wait_until(lambda: len(returning.sent) == 10, "the next event")
+    await disconnect(live, returning)
+    await asyncio.wait_for(asyncio.gather(*subscriptions), timeout=1)
+
+    assert summary(returning) == event_lines(backlog + published)
+    assert returning.closed == []
+
+
+@pytest.mark.asyncio
+async def test_a_live_start_behind_the_loop_replays_the_gap() -> None:
+    inner = MemoryEventStore()
+    store = ReadHookStore(inner, reads=10_000)
+    adapter = ReplayRailWebSocket(make_rail(store))
+    published: list[ReplayEvent] = []
+
+    async def publish_and_let_the_loop_read_it() -> None:
+        published.append(await inner.publish(order_created()))
+        await asyncio.sleep(0.05)
+
+    first = ScriptedReceiveWebSocket()
+    late = HookedAcceptWebSocket(publish_and_let_the_loop_read_it)
+    subscriptions = [asyncio.create_task(adapter.subscribe(first, channel="orders"))]
+    await wait_for_reads(store, 1)
+    subscriptions.append(asyncio.create_task(adapter.subscribe(late, channel="orders")))
+    await wait_until(lambda: len(late.sent) == 1, "the gap to be replayed")
+
+    published.append(await inner.publish(order_created()))
+    await wait_until(lambda: len(first.sent) == len(late.sent) == 2, "the next event")
+    await disconnect(first, late)
+    await asyncio.wait_for(asyncio.gather(*subscriptions), timeout=1)
+
+    assert summary(first) == summary(late) == event_lines(published)
+
+
+@pytest.mark.asyncio
+async def test_a_live_start_ahead_of_the_loop_skips_what_it_already_has() -> None:
+    inner = MemoryEventStore()
+    store = GatedReads(inner)
+    adapter = ReplayRailWebSocket(make_rail(store))
+    first, late = ScriptedReceiveWebSocket(), ScriptedReceiveWebSocket()
+    subscriptions = [asyncio.create_task(adapter.subscribe(first, channel="orders"))]
+    await wait_for_reads(store, 1)
+    # Hold the loop before its next read, so that it falls behind the next event.
+    store.gate.clear()
+    await wait_for_reads(store, len(store.read_cursors) + 1)
+    before = await inner.publish(order_created())
+
+    subscriptions.append(asyncio.create_task(adapter.subscribe(late, channel="orders")))
+    await asyncio.sleep(0.05)
+    store.gate.set()
+    after = await inner.publish(order_created())
+    await wait_until(lambda: len(first.sent) == 2 and len(late.sent) == 1, "the next event")
+    await disconnect(first, late)
+    await asyncio.wait_for(asyncio.gather(*subscriptions), timeout=1)
+
+    assert summary(first) == event_lines([before, after])
+    assert summary(late) == event_lines([after])
+
+
+@pytest.mark.asyncio
+async def test_a_cursor_ahead_of_every_event_does_not_move_the_loop() -> None:
+    inner = MemoryEventStore()
+    store = ReadHookStore(inner, reads=10_000)
+    adapter = ReplayRailWebSocket(make_rail(store))
+    ahead, live = ScriptedReceiveWebSocket(), ScriptedReceiveWebSocket()
+    subscriptions = [
+        asyncio.create_task(
+            adapter.subscribe(ahead, channel="orders", last_event_id="9999999999999-0")
+        )
+    ]
+    await wait_for_reads(store, 1)
+    subscriptions.append(asyncio.create_task(adapter.subscribe(live, channel="orders")))
+    await asyncio.sleep(0.05)
+
+    event = await inner.publish(order_created())
+    await wait_until(lambda: len(live.sent) == 1, "the live subscriber to get the event")
+    await disconnect(ahead, live)
+    await asyncio.wait_for(asyncio.gather(*subscriptions), timeout=1)
+
+    assert summary(live) == event_lines([event])
+    assert ahead.sent == []
+    assert "9999999999999-0" not in store.read_cursors
+
+
+@pytest.mark.asyncio
+async def test_a_slow_subscriber_closes_with_4429_without_holding_back_the_others() -> None:
+    observer = WebSocketObserver()
+    inner = MemoryEventStore()
+    store = ReadHookStore(inner, reads=10_000)
+    rail = make_rail(store, observer, websocket_batch_size=1, websocket_fanout_queue_size=2)
+    adapter = ReplayRailWebSocket(rail)
+    fast, slow = ScriptedReceiveWebSocket(), BlockingSendWebSocket()
+    fast_subscription = asyncio.create_task(adapter.subscribe(fast, channel="orders"))
+    slow_subscription = asyncio.create_task(adapter.subscribe(slow, channel="orders"))
+    await wait_for_reads(store, 1)
+    await asyncio.sleep(0.05)
+
+    events = [await inner.publish(order_created())]
+    await wait_until(lambda: len(slow.sent) == 1, "the slow client to block on an event")
+    events += [await inner.publish(order_created()) for _ in range(3)]
+    await wait_until(lambda: len(fast.sent) == 4, "the fast client to get every event")
+    slow.release.set()
+    await asyncio.wait_for(slow_subscription, timeout=1)
+    events.append(await inner.publish(order_created()))
+    await wait_until(lambda: len(fast.sent) == 5, "the fast client to keep receiving")
+    await disconnect(fast)
+    await asyncio.wait_for(fast_subscription, timeout=1)
+
+    assert summary(fast) == event_lines(events)
+    assert summary(slow) == event_lines(events[:1])
+    assert slow.closed == [(4429, "slow_consumer")]
+    assert Closed("orders", 4429, "slow_consumer") in observer.observations
+
+
+@pytest.mark.asyncio
+async def test_a_queue_always_has_room_for_one_batch() -> None:
+    inner = MemoryEventStore()
+    store = GatedReads(inner)
+    rail = make_rail(store, websocket_batch_size=3, websocket_fanout_queue_size=1)
+    websocket = ScriptedReceiveWebSocket()
+    subscription = asyncio.create_task(
+        ReplayRailWebSocket(rail).subscribe(websocket, channel="orders")
+    )
+    await wait_for_reads(store, 1)
+    store.gate.clear()
+    await wait_for_reads(store, len(store.read_cursors) + 1)
+    events = [await inner.publish(order_created()) for _ in range(3)]
+
+    store.gate.set()
+    await wait_until(lambda: len(websocket.sent) == 3, "one batch of three events")
+    await disconnect(websocket)
+    await asyncio.wait_for(subscription, timeout=1)
+
+    assert summary(websocket) == event_lines(events)
+    assert websocket.closed == []
+
+
+@pytest.mark.asyncio
+async def test_the_loop_stops_with_its_last_subscriber_and_restarts_with_the_next() -> None:
+    inner = MemoryEventStore()
+    store = ReadHookStore(inner, reads=10_000)
+    adapter = ReplayRailWebSocket(make_rail(store))
+
+    async def subscribe_receive_and_leave() -> None:
+        websocket = ScriptedReceiveWebSocket()
+        subscription = asyncio.create_task(adapter.subscribe(websocket, channel="orders"))
+        await wait_for_reads(store, len(store.read_cursors) + 2)
+        event = await inner.publish(order_created())
+        await wait_until(lambda: len(websocket.sent) == 1, "the event")
+        await disconnect(websocket)
+        await asyncio.wait_for(subscription, timeout=1)
+        reads_after_leaving = len(store.read_cursors)
+        await asyncio.sleep(0.05)
+
+        assert summary(websocket) == event_lines([event])
+        assert len(store.read_cursors) == reads_after_leaving
+
+    await subscribe_receive_and_leave()
+    # The next subscriber starts a new loop: reads resume, then stop again.
+    await subscribe_receive_and_leave()
+
+
+@pytest.mark.asyncio
+async def test_a_failure_of_the_shared_loop_closes_every_subscriber_with_1011() -> None:
+    observer = WebSocketObserver()
+    store = GatedReads(MemoryEventStore(), fail=True)
+    store.gate.clear()
+    adapter = ReplayRailWebSocket(make_rail(store, observer))
+    websockets = [FakeWebSocket(), FakeWebSocket()]
+    subscriptions = [
+        asyncio.create_task(adapter.subscribe(websocket, channel="orders"))
+        for websocket in websockets
+    ]
+    await wait_for_reads(store, 1)
+    await asyncio.sleep(0.05)
+
+    store.gate.set()
+    results = await asyncio.wait_for(
+        asyncio.gather(*subscriptions, return_exceptions=True), timeout=1
+    )
+
+    assert all(isinstance(result, WebSocketDeliveryError) for result in results)
+    assert [close_codes(websocket) for websocket in websockets] == [[1011], [1011]]
+    assert observer.kinds().count("Failed") == 1
+    assert observer.observations.count(Closed("orders", 1011, "store_error")) == 2
+
+
+@pytest.mark.asyncio
+@both_modes
+async def test_replay_complete_when_the_target_never_arrives(fanout: bool) -> None:
+    inner = MemoryEventStore()
+    backlog = [await inner.publish(order_created()) for _ in range(2)]
+    websocket = with_control(FakeWebSocket())
+
+    adapter = ReplayRailWebSocket(make_rail(PhantomTarget(inner, reads=2)), fanout=fanout)
+    await adapter.subscribe(websocket, channel="orders", last_event_id="0-0")
+
+    assert summary(websocket) == [*event_lines(backlog), f"replay_complete:{backlog[-1].id}"]
+
+
+def test_fanout_queue_size_must_be_greater_than_zero() -> None:
+    with pytest.raises(ReplayRailError):
+        ReplayRailConfig(websocket_fanout_queue_size=0)

@@ -16,6 +16,9 @@ class ReplayRailConfig:
     websocket_read_block_ms: int = 5_000
     websocket_batch_size: int = 100
     default_start_position: str = "latest"
+    # How many events a WebSocket subscriber may have queued from its channel's shared
+    # read loop before it is closed with 4429; never fewer than websocket_batch_size.
+    websocket_fanout_queue_size: int = 1_000
 
     def __post_init__(self) -> None:
         if not self.stream_prefix:
@@ -30,3 +33,5 @@ class ReplayRailConfig:
             raise ReplayRailError("websocket_batch_size must be greater than zero")
         if self.default_start_position not in {"latest", "earliest"}:
             raise ReplayRailError("default_start_position must be 'latest' or 'earliest'")
+        if self.websocket_fanout_queue_size <= 0:
+            raise ReplayRailError("websocket_fanout_queue_size must be greater than zero")

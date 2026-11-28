@@ -49,7 +49,7 @@ Clients that do not ask for control messages receive exactly what they receive t
 {"control": "closing", "code": 4410, "reason": "replay_window_expired"}
 ```
 
-- It is sent right before the server closes the connection with one of ReplayRail's codes (4400, 4403, 4410 or 1011), with the same code and reason as the close frame.
+- It is sent right before the server closes the connection with one of ReplayRail's codes (4400, 4403, 4410, 4429 or 1011), with the same code and reason as the close frame.
 - It is sent only when control messages are enabled and the connection is accepted. Sending is best effort: if it fails, the close still happens.
 
 ## Authorization Hook

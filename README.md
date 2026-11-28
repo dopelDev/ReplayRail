@@ -131,9 +131,10 @@ The check is conservative: a cursor that is exactly the last trimmed event also 
 | `4400` | `invalid_channel`, `invalid_cursor` | The channel name or `last_event_id` is not valid. | Fix the request; retrying it unchanged fails again. |
 | `4403` | `forbidden` | The application's `authorize` hook denied the subscription. | Do not retry with the same credentials. |
 | `4410` | `replay_window_expired` | `last_event_id` is older than retained history, at connection time or while catching up. | Reload the current state from your API, then reconnect without `last_event_id`. |
+| `4429` | `slow_consumer` | The client fell too far behind its channel's shared read loop; see [Shared Reads Per Channel](#shared-reads-per-channel). | Reconnect with the last processed `event.id`. |
 | `1011` | `store_error`, `internal_error` | The store failed, or another server error happened. | Reconnect with the last processed `event.id`. |
 
-With 4400, 4403 and 4410, `subscribe()` returns normally. With 1011 it also raises `WebSocketDeliveryError`, so the server logs the failure. The codes are available as `CLOSE_INVALID_REQUEST`, `CLOSE_FORBIDDEN`, `CLOSE_REPLAY_WINDOW_EXPIRED` and `CLOSE_INTERNAL_ERROR` in `replayrail.integrations.fastapi`.
+With 4400, 4403, 4410 and 4429, `subscribe()` returns normally. With 1011 it also raises `WebSocketDeliveryError`, so the server logs the failure. The codes are available as `CLOSE_INVALID_REQUEST`, `CLOSE_FORBIDDEN`, `CLOSE_REPLAY_WINDOW_EXPIRED`, `CLOSE_SLOW_CONSUMER` and `CLOSE_INTERNAL_ERROR` in `replayrail.integrations.fastapi`.
 
 A browser client can react to them like this:
 
@@ -160,7 +161,7 @@ function connect() {
       lastEventId = null;
       localStorage.removeItem("lastEventId");
     }
-    setTimeout(connect, 1000); // 1011 or a dropped connection: retry with the cursor.
+    setTimeout(connect, 1000); // 1011, 4429 or a dropped connection: retry with the cursor.
   };
 }
 
@@ -168,6 +169,17 @@ connect();
 ```
 
 `subscribe()` also watches the WebSocket's `receive()` for the client's disconnect and stops reading as soon as it arrives, so a client that leaves an idle channel does not leave a read loop behind. Messages from the client are ignored. A custom WebSocket object without `receive()` is only noticed when a send fails.
+
+## Shared Reads Per Channel
+
+`ReplayRailWebSocket` reads each channel once, however many clients subscribe to it. The first subscriber of a channel starts a read loop at the newest event, the others join it, and the loop stops when the last one leaves. A subscriber that reconnects with a cursor first catches up on its own with `replay()`, then follows the loop through a queue of its own, so it still receives every event after its cursor, once and in order.
+
+- Create the adapter once, as in the quickstart. The loops belong to the adapter: an adapter created per connection shares nothing, and each process has its own loops.
+- A subscriber with more than `ReplayRailConfig.websocket_fanout_queue_size` events waiting in its queue is closed with 4429 `slow_consumer`, so that it cannot hold back the others. The default is 1000, and a value below `websocket_batch_size` counts as `websocket_batch_size`. The client reconnects with its cursor and catches up from the stream.
+- `ReplayRailWebSocket(rail, fanout=False)` keeps one read loop per subscription. A store without `latest_cursor()` always does.
+- Each catch-up batch is a `replay()`, so an observer receives one `replayed` per batch.
+
+See [docs/design/fanout.md](docs/design/fanout.md).
 
 ## WebSocket Control Messages
 
@@ -362,6 +374,7 @@ You can use `redis.asyncio` directly. ReplayRail adds reusable application seman
 - WebSocket close codes for invalid requests (4400), expired cursors (4410) and server errors (1011).
 - Opt-in WebSocket control messages: `replay_complete` and `closing`.
 - An `authorize` hook per channel, with close code 4403.
+- One read loop per channel, shared by its WebSocket subscribers, with close code 4429 for a subscriber that falls too far behind.
 - Observability hooks through `ReplayRailObserver`.
 - `ReplayRail.latest_cursor()` for live reads that do not skip events.
 - Basic stream retention through `maxlen`.
@@ -411,14 +424,14 @@ twine check dist/*
 - admin UI;
 - CLI.
 
-Metrics hooks and exporters, dashboards, a per-channel fanout manager, more backends (PostgreSQL, NATS JetStream, Kafka/Redpanda) and a frontend client are planned; see `ROADMAP.md` in the repository.
+Metrics exporters, dashboards, more backends (PostgreSQL, NATS JetStream, Kafka/Redpanda) and a frontend client are planned; see `ROADMAP.md` in the repository.
 
 ## Known Limitation
 
 ReplayRail prioritizes correctness and simplicity.
 
-- The WebSocket integration uses one blocking read loop per WebSocket subscription. Future versions may add a local per-channel fanout manager so multiple WebSocket clients subscribed to the same channel share one Redis read loop per process.
+- Shared reads are local to one adapter in one process: with several workers, each one reads every channel that its clients subscribe to.
 - Replay recovery is bounded by stream retention. ReplayRail can signal expired windows only when the backend can determine that a cursor is older than retained history. Over a WebSocket, an expired cursor closes the connection with 4410.
 - `actor` and `metadata` are preserved and delivered as audit context, but ReplayRail does not provide a compliance archive or authorization framework.
 
-Planned work, including the per-channel fanout manager, is listed in `ROADMAP.md` in the repository.
+Planned work is listed in `ROADMAP.md` in the repository.

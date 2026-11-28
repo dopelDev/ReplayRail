@@ -69,7 +69,7 @@ rail = ReplayRail(store, observer=Metrics())
 - `replayed` reports the count. Store failures in `replay()` and `read()` report `failed`, and an invalid cursor or an expired window does not.
 - `subscribed` is reported for live and replay starts, and `unsubscribed` pairs with it after a disconnect, a close and a store failure.
 - `delivered` reports latency and the `replay` flag across the boundary: backlog events are `replay=True`, and an event published after connecting is `replay=False`.
-- `closed` is reported for 4400, 4403, 4410 and 1011. A rejection before delivery reports `closed` without `subscribed`.
+- `closed` is reported for 4400, 4403, 4410, 4429 and 1011. A rejection before delivery reports `closed` without `subscribed`.
 - An observer method that raises is logged under the `replayrail` logger, and the publish or delivery still completes.
 - With no observer, nothing is looked up or called.
 

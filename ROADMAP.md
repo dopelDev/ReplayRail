@@ -25,7 +25,7 @@ Done in 0.2.24 and 0.2.25. Design: `docs/design/observability.md`.
 
 ### 3. Per-Channel Fanout
 
-Design: `docs/design/fanout.md`.
+Done in 0.2.28. Design: `docs/design/fanout.md`.
 
 - One read loop per channel and process instead of one per WebSocket, with a queue per subscriber and a policy for slow clients.
 - It removes the known limitation described in the README.
