@@ -11,12 +11,13 @@ ReplayRail requires Python 3.14 or later.
 ```bash
 pip install replayrail
 pip install "replayrail[redis,fastapi]"
+pip install "replayrail[postgres,fastapi]"  # PostgreSQL instead of Redis
 ```
 
 For local development:
 
 ```bash
-pip install -e ".[redis,fastapi,dev]"
+pip install -e ".[redis,fastapi,postgres,dev]"
 ```
 
 ## Quickstart With Redis
@@ -114,7 +115,7 @@ For `latest`, and for `last_event_id=$`, the WebSocket integration looks up the 
 
 Each live WebSocket read waits up to `ReplayRailConfig.websocket_read_block_ms` for new events (5000 by default); `0` waits until an event arrives. Custom stores should give the `block_ms` argument of `read()` the meaning Redis `XREAD` gives it: `None` returns at once, `0` waits until an event arrives, and a positive value waits at most that many milliseconds.
 
-The repository's `tests/test_store_contract.py` checks the behaviors that every store shares against the memory and Redis stores. To check a custom store, add a factory for it to the suite's `new_store` fixture.
+The repository's `tests/test_store_contract.py` checks the behaviors that every store shares against the memory, Redis and PostgreSQL stores. To check a custom store, add a factory for it to the suite's `new_store` fixture.
 
 ## Retention
 
@@ -262,6 +263,31 @@ If the same `event_id` is reused for different content, ReplayRail raises `Dupli
 
 See [docs/idempotency.md](docs/idempotency.md).
 
+## PostgreSQL
+
+For applications that already run PostgreSQL, `PostgresEventStore` keeps each channel in PostgreSQL tables instead of a Redis stream. It needs the `postgres` extra, which installs asyncpg. In your startup code, for example a FastAPI `lifespan` handler:
+
+```python
+import asyncpg
+
+from replayrail import ReplayRail
+from replayrail.stores.postgres import PostgresEventStore
+
+pool = await asyncpg.create_pool("postgresql://app@db/app")
+store = PostgresEventStore(pool)
+await store.create_tables()
+rail = ReplayRail(store)
+```
+
+- The pool belongs to your application: `rail.close()` releases the store's own connection and leaves the pool open. While it waits for events, the store keeps one connection listening for `NOTIFY`, so the pool needs at least two.
+- `create_tables()` creates `replayrail_events`, `replayrail_channels` and `replayrail_event_ids` if they do not exist. To create them in your own migrations instead, apply the SQL that `store.schema_sql()` returns. `table_prefix` changes the names.
+- Publishes to one channel run one at a time, so event IDs follow commit order without gaps. Different channels publish in parallel.
+- Publishing is still a write separate from your own data, so critical workflows still need an outbox, as with Redis; see [Reliable publishing and databases](#reliable-publishing-and-databases).
+- Payloads, actors and metadata are stored as JSONB, which cannot hold the NUL character (`\u0000`); publishing one raises `StoreError`.
+- The idempotency options work as in `RedisStreamStore`.
+
+See [docs/design/postgresql.md](docs/design/postgresql.md).
+
 ## Observability
 
 Pass an observer to count publishes, replays, deliveries and closes, measure delivery latency, and see store failures, with the metrics library of your choice:
@@ -369,6 +395,7 @@ You can use `redis.asyncio` directly. ReplayRail adds reusable application seman
 - Config object.
 - Event store protocol.
 - Redis Streams backend using `redis.asyncio`.
+- PostgreSQL backend using asyncpg, as the `postgres` extra.
 - In-memory backend for tests and local development.
 - `ReplayRail.publish(...)`, `ReplayRail.replay(...)`, and `ReplayRail.read(...)`.
 - FastAPI / Starlette WebSocket integration.
@@ -398,7 +425,7 @@ docker compose run --rm test
 docker compose down
 ```
 
-The test service uses Python 3.14 by default, installs `.[redis,fastapi,dev]` with the versions pinned in `constraints-dev.txt`, builds with the backend versions pinned in `constraints-build.txt`, runs Redis through Compose, sets `REDIS_URL=redis://redis:6379`, and executes:
+The test service uses Python 3.14 by default, installs `.[redis,fastapi,postgres,dev]` with the versions pinned in `constraints-dev.txt`, builds with the backend versions pinned in `constraints-build.txt`, runs Redis and PostgreSQL through Compose, sets `REDIS_URL=redis://redis:6379` and `POSTGRES_URL=postgresql://postgres@postgres:5432/replayrail`, and executes:
 
 ```bash
 pytest -p no:cacheprovider
@@ -426,7 +453,7 @@ twine check dist/*
 - admin UI;
 - CLI.
 
-Metrics exporters, dashboards, more backends (PostgreSQL, NATS JetStream, Kafka/Redpanda) and a frontend client are planned; see `ROADMAP.md` in the repository.
+Metrics exporters, dashboards, more backends (NATS JetStream, Kafka/Redpanda) and a frontend client are planned; see `ROADMAP.md` in the repository.
 
 ## Known Limitation
 

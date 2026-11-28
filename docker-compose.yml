@@ -4,6 +4,22 @@ services:
     ports:
       - "6379:6379"
 
+  postgres:
+    image: postgres:19
+    environment:
+      POSTGRES_DB: replayrail
+      # A throwaway database for the tests. It publishes no port, so only the services
+      # on this Compose network can reach it.
+      POSTGRES_HOST_AUTH_METHOD: trust
+    # The data lives in memory, so no volume is left behind.
+    tmpfs:
+      - /var/lib/postgresql:size=512m
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "replayrail"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
   test:
     build:
       context: .
@@ -11,9 +27,13 @@ services:
       args:
         PYTHON_VERSION: ${PYTHON_VERSION:-3.14}
     depends_on:
-      - redis
+      redis:
+        condition: service_started
+      postgres:
+        condition: service_healthy
     environment:
       REDIS_URL: redis://redis:6379
+      POSTGRES_URL: postgresql://postgres@postgres:5432/replayrail
     command: >
       sh -c "pytest -p no:cacheprovider &&
              ruff check . &&

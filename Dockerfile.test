@@ -19,7 +19,7 @@ RUN python -m pip install pip==26.3 \
 COPY pyproject.toml README.md constraints-build.txt ./
 COPY src ./src
 RUN python -m pip install --build-constraint constraints-build.txt \
-    -c constraints-dev.txt -e ".[redis,fastapi,dev]"
+    -c constraints-dev.txt -e ".[redis,fastapi,postgres,dev]"
 
 COPY . .
 

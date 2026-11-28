@@ -1,7 +1,8 @@
 # Exact package versions installed by the Docker gate on Python 3.14 on
 # 2026-11-27, when pytest, ruff, mypy, build and twine check all passed.
 # On 2026-11-28, httpx and httpcore were replaced by httpx2, httpcore2 and
-# truststore, and websockets was added.
+# truststore, websockets was added, and asyncpg was added for the PostgreSQL
+# store.
 #
 # Dockerfile.test installs this list in its own layer with
 # `pip install -r constraints-dev.txt`, then installs the project with
@@ -17,6 +18,7 @@ annotated-doc==0.0.7
 annotated-types==0.8.0
 anyio==4.16.0
 ast-serialize==0.13.1
+asyncpg==0.32.0
 build==1.6.1
 certifi==2026.11.20
 cffi==2.1.1

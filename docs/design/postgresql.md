@@ -1,6 +1,6 @@
 # Design: PostgreSQL Store
 
-Status: approved on 2026-11-28. The contract test suite is implemented in 0.2.30; the PostgreSQL store is not implemented yet. This is step 4 of `ROADMAP.md`.
+Status: approved on 2026-11-28 and implemented: the contract test suite in 0.2.30, the store in 0.2.31. This is step 4 of `ROADMAP.md`.
 
 ## Goals
 
@@ -20,6 +20,7 @@ Status: approved on 2026-11-28. The contract test suite is implemented in 0.2.30
 - The idempotency options mean the same as in `RedisStreamStore`.
 - `table_prefix` must be a lowercase SQL identifier (`[a-z_][a-z0-9_]*`, at most 40 characters), because table names cannot be passed as query parameters. It is not called `stream_prefix`, so `ReplayRailConfig.stream_prefix` never overwrites it.
 - `close()` releases the store's listening connection and leaves the pool open, because the application may use the pool for other work. `RedisStreamStore.close()`, by contrast, closes its client.
+- Once closed, the store raises `StoreError` for every operation, as the memory store does.
 
 ## Tables
 
@@ -33,7 +34,7 @@ Status: approved on 2026-11-28. The contract test suite is implemented in 0.2.30
 
 Each publish is one transaction:
 
-1. Lock the channel's row and take the next ID, in the `ms-seq` format that Redis uses: the current time in milliseconds with sequence 0, or the previous ID with the sequence plus one when the clock has not moved forward. IDs keep growing even if the clock goes back.
+1. Lock the channel's row and take the next ID, in the `ms-seq` format that Redis uses: the database server's time in milliseconds with sequence 0, or the previous ID with the sequence plus one when the clock has not moved forward. IDs keep growing even if the clock goes back, and every application process shares the one clock.
 2. Insert the event and, with idempotency on, its `event_id` row.
 3. Apply retention (below).
 4. Send `NOTIFY` with the channel name.
@@ -41,7 +42,7 @@ Each publish is one transaction:
 
 The row lock lasts until the commit. Publishes to one channel therefore run one at a time, in the order of their IDs, and a reader never sees ID 11 before ID 10. Different channels publish in parallel. A rollback undoes the ID together with the event, so there are no gaps.
 
-Idempotency follows the memory and Redis stores. A duplicate `event_id` with the same content returns the stored event, or raises `DuplicateEventError` with `duplicate_policy="raise"`; different content raises `DuplicateEventConflictError`. Two concurrent publishes of one `event_id` store it once.
+Idempotency follows the memory and Redis stores. A duplicate `event_id` with the same content returns the stored event, or raises `DuplicateEventError` with `duplicate_policy="raise"`; different content raises `DuplicateEventConflictError`. Two concurrent publishes of one `event_id` store it once: a transaction-scoped advisory lock on the `event_id` makes the second one wait for the first, and then find it.
 
 ## Retention
 
@@ -85,7 +86,10 @@ Idempotency follows the memory and Redis stores. A duplicate `event_id` with the
 
 ## Gate And CI
 
-- `docker-compose.yml` gets a `postgres` service with the official image, pinned to a major version, and the test service gets `POSTGRES_URL`.
+- `docker-compose.yml` gets a `postgres` service with the official `postgres:19` image, and the test service gets `POSTGRES_URL`.
+  - Its data lives in a tmpfs, so a run leaves no volume behind.
+  - It publishes no port and trusts the connections on the Compose network.
+  - The test service waits for its healthcheck.
 - That image is one more Docker Hub pull for local gates and for every CI run on both remotes, so AGENTS.md lists it with the other rate-limited images.
 - `constraints-dev.txt` gains asyncpg. Changing that file rebuilds the cached dependency layer once, at about 70 PyPI requests, so it waits for the user's approval, as in phase 3.3.
 
@@ -94,6 +98,7 @@ Idempotency follows the memory and Redis stores. A duplicate `event_id` with the
 - A channel accepts one publish at a time, so its write throughput depends on the commit latency. Spreading events over more channels raises the total.
 - A publish waits for its commit to reach disk, so it is slower than a Redis publish.
 - The listening connection stays reserved while the store waits for events.
+- JSONB cannot hold the NUL character (`\u0000`). An event that contains it fails to publish with `StoreError`, and the failed publish leaves no gap.
 
 ## Compatibility
 
@@ -114,6 +119,7 @@ It is listed in `ROADMAP.md` as an idea to evaluate after 0.3.0.
 - Specific to PostgreSQL:
   - concurrent publishes to one channel get increasing IDs, and a reader never skips one;
   - a publish that fails leaves no gap;
+  - approximate trimming waits until the excess reaches a tenth of `maxlen`;
   - concurrent publishes of one `event_id` store it once;
   - a read waiting without a timeout wakes on `NOTIFY`, and again after its listening connection drops;
   - `create_tables()` can run twice, and `schema_sql()` matches what it runs;

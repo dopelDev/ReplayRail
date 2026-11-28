@@ -1,7 +1,8 @@
 """The contract that every event store keeps (docs/design/postgresql.md).
 
-Each test runs against every store: the memory store always, and Redis when REDIS_URL is
-set. Tests of store-specific details stay in each store's own test file.
+Each test runs against every store: the memory store always, Redis when REDIS_URL is set,
+and PostgreSQL when POSTGRES_URL is set. Tests of store-specific details stay in each
+store's own test file.
 """
 
 from __future__ import annotations
@@ -9,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import os
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -25,35 +26,48 @@ from replayrail.errors import (
 )
 from replayrail.events import NewEvent, ReplayEvent, stream_id_gt, validate_stream_cursor
 from replayrail.stores.memory import MemoryEventStore
+from replayrail.stores.postgres import PostgresEventStore
 from replayrail.stores.redis import RedisStreamStore
 
-# Builds a new, empty store of the kind under test. Keyword arguments go to the store's
-# constructor, such as idempotency=True.
-StoreFactory = Callable[..., Any]
+# Builds a new, empty store of the kind under test, as a coroutine. Keyword arguments go
+# to the store's constructor, such as idempotency=True.
+StoreFactory = Callable[..., Awaitable[Any]]
 
 CREATED_AT = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 
 
-@pytest.fixture(params=["memory", "redis"])
+@pytest.fixture(params=["memory", "redis", "postgres"])
 async def new_store(request: pytest.FixtureRequest) -> AsyncIterator[StoreFactory]:
+    kind = request.param
     redis = None
-    if request.param == "redis":
+    pool = None
+    if kind == "redis":
         if not os.getenv("REDIS_URL"):
             pytest.skip("REDIS_URL not set")
         redis = pytest.importorskip("redis.asyncio")
+    if kind == "postgres":
+        if not os.getenv("POSTGRES_URL"):
+            pytest.skip("POSTGRES_URL not set")
+        asyncpg = pytest.importorskip("asyncpg")
+        pool = await asyncpg.create_pool(os.environ["POSTGRES_URL"], min_size=1, max_size=5)
     stores: list[Any] = []
     orphan_clients: list[Any] = []
 
-    def factory(**options: Any) -> Any:
-        if redis is None:
-            store: Any = MemoryEventStore(**options)
-        else:
+    async def factory(**options: Any) -> Any:
+        if redis is not None:
             client = redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
             try:
-                store = RedisStreamStore(client, stream_prefix=f"contract-{uuid4().hex}", **options)
+                store: Any = RedisStreamStore(
+                    client, stream_prefix=f"contract-{uuid4().hex}", **options
+                )
             except Exception:
                 orphan_clients.append(client)
                 raise
+        elif pool is not None:
+            store = PostgresEventStore(pool, table_prefix=f"contract_{uuid4().hex[:12]}", **options)
+            await store.create_tables()
+        else:
+            store = MemoryEventStore(**options)
         stores.append(store)
         return store
 
@@ -62,11 +76,20 @@ async def new_store(request: pytest.FixtureRequest) -> AsyncIterator[StoreFactor
         await store.close()
     for client in orphan_clients:
         await client.aclose()
+    if pool is not None:
+        for store in stores:
+            await drop_tables(pool, store.table_prefix)
+        await pool.close()
+
+
+async def drop_tables(pool: Any, prefix: str) -> None:
+    tables = ", ".join(f"{prefix}_{name}" for name in ("events", "channels", "event_ids"))
+    await pool.execute("DROP TABLE IF EXISTS " + tables)
 
 
 @pytest.fixture
-def store(new_store: StoreFactory) -> Any:
-    return new_store()
+async def store(new_store: StoreFactory) -> Any:
+    return await new_store()
 
 
 def new_event(channel: str = "orders", **fields: Any) -> NewEvent:
@@ -321,7 +344,7 @@ async def test_without_idempotency_an_event_id_can_publish_twice(store: Any) -> 
 async def test_idempotency_returns_the_stored_event_for_a_duplicate(
     new_store: StoreFactory,
 ) -> None:
-    store = new_store(idempotency=True)
+    store = await new_store(idempotency=True)
     event = new_event(event_id="evt_123")
 
     first = await store.publish(event)
@@ -333,7 +356,7 @@ async def test_idempotency_returns_the_stored_event_for_a_duplicate(
 
 @pytest.mark.asyncio
 async def test_idempotency_can_raise_for_a_duplicate(new_store: StoreFactory) -> None:
-    store = new_store(idempotency=True, duplicate_policy="raise")
+    store = await new_store(idempotency=True, duplicate_policy="raise")
     event = new_event(event_id="evt_123")
     await store.publish(event)
 
@@ -351,7 +374,7 @@ async def test_idempotency_rejects_other_content_under_one_event_id(
     new_store: StoreFactory,
     change: dict[str, Any],
 ) -> None:
-    store = new_store(idempotency=True)
+    store = await new_store(idempotency=True)
     original = {"payload": {"order_id": "one"}, "created_at": CREATED_AT, "event_id": "evt_123"}
     await store.publish(new_event(**original))
 
@@ -362,7 +385,7 @@ async def test_idempotency_rejects_other_content_under_one_event_id(
 @pytest.mark.asyncio
 async def test_an_unknown_duplicate_policy_is_rejected(new_store: StoreFactory) -> None:
     with pytest.raises(ValueError):
-        new_store(duplicate_policy="invalid")
+        await new_store(duplicate_policy="invalid")
 
 
 # Health

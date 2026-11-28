@@ -149,7 +149,7 @@ Request pacing (every service):
 
 Rate-limited services (any service with request limits or quotas):
 - Rate-limited services in this repo; name them in the plan or final report:
-  - Docker Hub: the `python:3.14-slim` and `redis:8` images, pulled by local and CI builds.
+  - Docker Hub: the `python:3.14-slim`, `redis:8` and `postgres:19` images, pulled by local and CI builds.
   - PyPI: the pypi.org index and files.pythonhosted.org downloads during image builds, isolated builds and lock refreshes, plus uploads when publishing, which the user runs.
   - GitHub Actions and Gitea Actions: one CI run per push to `main`.
 - Before heavy use of a service, find its documented limit (official docs or rate-limit headers) and cite it.

@@ -32,7 +32,7 @@ Done in 0.2.28. Design: `docs/design/fanout.md`.
 
 ### 4. PostgreSQL Backend
 
-Design: `docs/design/postgresql.md`.
+Done in 0.2.30 and 0.2.31. Design: `docs/design/postgresql.md`.
 
 - An event-table store as an optional extra, for applications that already run PostgreSQL and want a single store.
 - First, a contract test suite that every store runs: done in 0.2.30, in `tests/test_store_contract.py`.

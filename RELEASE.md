@@ -32,7 +32,7 @@ docker compose run --rm test
 docker compose down
 ```
 
-The test image installs the development dependencies with the versions pinned in `constraints-dev.txt`, and builds with the backend versions pinned in `constraints-build.txt`. The test service runs:
+The test image installs the development dependencies with the versions pinned in `constraints-dev.txt`, and builds with the backend versions pinned in `constraints-build.txt`. Compose starts Redis and PostgreSQL for the tests; PostgreSQL keeps its data in memory, so the gate leaves no volume behind. The test service runs:
 
 ```bash
 pytest -p no:cacheprovider
