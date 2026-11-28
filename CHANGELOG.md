@@ -2,6 +2,13 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.6 - 2026-11-28
+
+### Changed
+
+- `replayrail.events` imports `collections.abc.Mapping` once instead of twice (once under
+  a `MappingABC` alias). Behavior is unchanged.
+
 ## 0.2.5 - 2026-11-28
 
 ### Fixed
