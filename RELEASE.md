@@ -2,12 +2,25 @@
 
 ReplayRail uses Docker as the authoritative local release gate.
 
+## Remotes And CI
+
+- `origin` is the Gitea repository. The Gitea runners run `.gitea/workflows/ci.yml` on every push to `main`.
+- `github` is the GitHub repository. GitHub Actions runs `.github/workflows/ci.yml` on every push to `main` and hosts the publish workflows, `publish.yml` and `publish-testpypi.yml`.
+- Both CI workflows run the same Docker gate as the local verification below.
+- Release commits and tags are pushed to both remotes.
+
+## Versioning
+
+- Until 0.3.0, each completed phase of work is released as the next patch version: 0.2.2, 0.2.3, and so on. Patch numbers do not roll over, so 0.2.10 follows 0.2.9.
+- A phase that changes nothing in the repository gets no version.
+- 0.3.0 closes the 0.2.x series.
+- Patch versions are tagged on both remotes. A version is published to PyPI only when the maintainer decides to publish it; see "Publishing To PyPI".
+
 ## Preconditions
 
 - The package version in `pyproject.toml` is the intended release version.
 - `CHANGELOG.md` has an entry for the release.
 - The working tree contains only intentional changes.
-- PyPI Trusted Publishing is configured for `github.com/dopelDev/ReplayRail` and the `pypi` GitHub Actions environment.
 
 ## Local Verification
 
@@ -19,7 +32,7 @@ docker compose run --rm test
 docker compose down
 ```
 
-The test service runs:
+The test image installs the development dependencies with the versions pinned in `constraints-dev.txt`. The test service runs:
 
 ```bash
 pytest -p no:cacheprovider
@@ -32,28 +45,54 @@ twine check dist/*
 
 ## Release Steps
 
-1. Update `pyproject.toml` version.
-2. Update `CHANGELOG.md`.
+1. Update the version in `pyproject.toml`.
+2. Add the release to `CHANGELOG.md`.
 3. Run the Docker release gate.
 4. Commit the release changes.
-5. Push the commit to GitHub:
+5. Create an annotated tag:
 
 ```bash
+git tag -a vX.Y.Z -m "ReplayRail vX.Y.Z"
+```
+
+6. Push the commit and the tag to both remotes:
+
+```bash
+git push origin main vX.Y.Z
+git push github main vX.Y.Z
+```
+
+7. Confirm that CI passes on both remotes.
+
+## Publishing To PyPI
+
+Only for a version chosen for publication, such as 0.3.0. The maintainer runs the publishing steps.
+
+Preconditions:
+
+- PyPI Trusted Publishing is configured for `github.com/dopelDev/ReplayRail` and the `pypi` GitHub Actions environment.
+- TestPyPI Trusted Publishing is configured as described in "TestPyPI Dry Run".
+
+These steps replace steps 5 to 7 of "Release Steps":
+
+1. Push the release commit to both remotes, without a tag:
+
+```bash
+git push origin main
 git push github main
 ```
 
-6. Publish to TestPyPI first.
-7. Verify installation from TestPyPI.
-8. Tag the release:
+2. Run the `Publish to TestPyPI` workflow and verify the installation, as described in "TestPyPI Dry Run".
+3. Create the annotated tag and push it to both remotes:
 
 ```bash
-git tag vX.Y.Z
-git push github main
+git tag -a vX.Y.Z -m "ReplayRail vX.Y.Z"
+git push origin vX.Y.Z
 git push github vX.Y.Z
 ```
 
-9. Create a GitHub release for the tag, or run the `Publish to PyPI` workflow manually.
-10. Confirm the package is visible on PyPI.
+4. Create a GitHub release for the tag, or run the `Publish to PyPI` workflow manually.
+5. Confirm the package is visible on PyPI.
 
 ## TestPyPI Dry Run
 
