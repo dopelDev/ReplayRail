@@ -14,7 +14,7 @@ from replayrail.integrations.fastapi import ReplayRailWebSocket, event_to_dict
 from replayrail.stores.memory import MemoryEventStore
 
 
-def create_app(config: ReplayRailConfig | None = None) -> Any:
+def create_app(config: ReplayRailConfig | None = None, authorize: Any = None) -> Any:
     app = fastapi.FastAPI()
     resolved_config = config or ReplayRailConfig(
         websocket_read_block_ms=100,
@@ -24,7 +24,7 @@ def create_app(config: ReplayRailConfig | None = None) -> Any:
         MemoryEventStore(),
         config=resolved_config,
     )
-    websocket_adapter = ReplayRailWebSocket(rail)
+    websocket_adapter = ReplayRailWebSocket(rail, authorize=authorize)
 
     @app.post("/events/{channel:path}")
     async def publish_event(channel: str, body: dict[str, Any]) -> dict[str, str]:
@@ -215,4 +215,24 @@ def test_control_messages_over_a_websocket_session() -> None:
         event = websocket.receive_json()
 
     assert first == {"control": "replay_complete", "cursor": "0-0"}
+    assert event["id"] == response.json()["id"]
+
+
+def test_authorize_hook_over_a_websocket_session() -> None:
+    def token_matches(websocket: Any, channel: str) -> bool:
+        del channel
+        return websocket.query_params.get("token") == "valid-token"
+
+    client = testclient.TestClient(create_app(authorize=token_matches))
+
+    with (
+        client.websocket_connect("/ws/orders?token=wrong-token") as websocket,
+        pytest.raises(fastapi.WebSocketDisconnect) as exc_info,
+    ):
+        websocket.receive_json()
+    with client.websocket_connect("/ws/orders?token=valid-token&last_event_id=0-0") as websocket:
+        response = client.post("/events/orders", json={"type": "order.created", "payload": {}})
+        event = websocket.receive_json()
+
+    assert_closed_with(exc_info, 4403)
     assert event["id"] == response.json()["id"]

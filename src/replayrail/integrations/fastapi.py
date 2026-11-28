@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
@@ -25,6 +26,9 @@ from replayrail.rail import ReplayRail
 # Close code for an invalid channel or cursor: the client should fix the request
 # instead of retrying it unchanged.
 CLOSE_INVALID_REQUEST = 4400
+# Close code for a subscription the authorize hook denied: the client should not retry
+# with the same credentials.
+CLOSE_FORBIDDEN = 4403
 # Close code for a cursor older than retained history: the client should reload its
 # state and reconnect without a cursor.
 CLOSE_REPLAY_WINDOW_EXPIRED = 4410
@@ -43,9 +47,24 @@ class WebSocketLike(Protocol):
     async def close(self, code: int = 1000, reason: str | None = None) -> None: ...
 
 
+# authorize(websocket, channel) returns whether the client may subscribe to the channel,
+# directly or as an awaitable. The WebSocket is typed Any so that a hook written for
+# Starlette's or FastAPI's WebSocket class type-checks as is.
+Authorize = Callable[[Any, str], bool | Awaitable[bool]]
+
+
 class ReplayRailWebSocket:
-    def __init__(self, rail: ReplayRail) -> None:
+    """Deliver a ReplayRail channel over WebSockets.
+
+    ``authorize`` is an optional hook called as ``authorize(websocket, channel)`` for every
+    subscription, before the connection is accepted and after the channel is validated. A
+    false result closes the connection with 4403 (``CLOSE_FORBIDDEN``); an exception closes
+    it with 1011 and raises WebSocketDeliveryError.
+    """
+
+    def __init__(self, rail: ReplayRail, *, authorize: Authorize | None = None) -> None:
         self._rail = rail
+        self._authorize = authorize
 
     async def subscribe(
         self,
@@ -90,12 +109,14 @@ class ReplayRailWebSocket:
             await _close(websocket, code, reason, accept=not accepted, notify=controls)
 
         try:
-            start = await self._resolve_start(channel, explicit_cursor, controls)
+            start = await self._resolve_start(websocket, channel, explicit_cursor, controls)
             if not accepted:
                 if not await _accept(websocket):
                     return
                 accepted = True
             await self._deliver_until_disconnect(websocket, channel, start)
+        except _ForbiddenError:
+            await close(CLOSE_FORBIDDEN, "forbidden")
         except InvalidChannelError:
             await close(CLOSE_INVALID_REQUEST, "invalid_channel")
         except InvalidCursorError:
@@ -116,12 +137,20 @@ class ReplayRailWebSocket:
 
     async def _resolve_start(
         self,
+        websocket: WebSocketLike,
         channel: str,
         last_event_id: str | None,
         control_messages: bool,
     ) -> _Start:
-        """Work out where the subscription starts. Runs before the connection is accepted."""
+        """Work out where the subscription starts. Runs before the connection is accepted.
+
+        The order is fixed: validate the channel, authorize, then look up the cursor, so a
+        denied client never causes a store lookup.
+        """
         validate_channel(channel)
+        authorize = self._authorize
+        if authorize is not None and not await _authorized(authorize, websocket, channel):
+            raise _ForbiddenError
         if last_event_id == "$" or (
             not last_event_id and self._rail.config.default_start_position == "latest"
         ):
@@ -240,6 +269,10 @@ class ReplayRailWebSocket:
         return cursor
 
 
+class _ForbiddenError(Exception):
+    """The authorize hook denied the subscription."""
+
+
 @dataclass(slots=True)
 class _Start:
     """Where a subscription starts, resolved before the connection is accepted."""
@@ -290,6 +323,13 @@ async def _wait_for_disconnect(receive: Callable[[], Awaitable[Any]]) -> None:
             message = await receive()
             if isinstance(message, Mapping) and message.get("type") == "websocket.disconnect":
                 return
+
+
+async def _authorized(authorize: Authorize, websocket: WebSocketLike, channel: str) -> bool:
+    allowed = authorize(websocket, channel)
+    if inspect.isawaitable(allowed):
+        return bool(await allowed)
+    return bool(allowed)
 
 
 async def _accept(websocket: WebSocketLike) -> bool:

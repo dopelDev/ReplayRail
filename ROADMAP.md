@@ -10,7 +10,7 @@ Priorities were set on 2026-11-28.
 
 ### 1. WebSocket Protocol
 
-Design: `docs/design/websocket-protocol.md`.
+Done in 0.2.21 and 0.2.22. Design: `docs/design/websocket-protocol.md`.
 
 - Control messages, such as `replay_complete` after the initial replay, and a message before a close that explains its code.
 - An authorization hook that decides whether a client may subscribe to a channel before the connection is accepted.

@@ -127,12 +127,11 @@ The check is conservative: a cursor that is exactly the last trimmed event also 
 | Code | Reason | Cause | What the client should do |
 |---|---|---|---|
 | `4400` | `invalid_channel`, `invalid_cursor` | The channel name or `last_event_id` is not valid. | Fix the request; retrying it unchanged fails again. |
+| `4403` | `forbidden` | The application's `authorize` hook denied the subscription. | Do not retry with the same credentials. |
 | `4410` | `replay_window_expired` | `last_event_id` is older than retained history, at connection time or while catching up. | Reload the current state from your API, then reconnect without `last_event_id`. |
 | `1011` | `store_error`, `internal_error` | The store failed, or another server error happened. | Reconnect with the last processed `event.id`. |
 
-With 4400 and 4410, `subscribe()` returns normally. With 1011 it also raises `WebSocketDeliveryError`, so the server logs the failure. The codes are available as `CLOSE_INVALID_REQUEST`, `CLOSE_REPLAY_WINDOW_EXPIRED` and `CLOSE_INTERNAL_ERROR` in `replayrail.integrations.fastapi`.
-
-`subscribe()` also watches the WebSocket's `receive()` for the client's disconnect and stops reading as soon as it arrives, so a client that leaves an idle channel does not leave a read loop behind. Messages from the client are ignored. A custom WebSocket object without `receive()` is only noticed when a send fails.
+With 4400, 4403 and 4410, `subscribe()` returns normally. With 1011 it also raises `WebSocketDeliveryError`, so the server logs the failure. The codes are available as `CLOSE_INVALID_REQUEST`, `CLOSE_FORBIDDEN`, `CLOSE_REPLAY_WINDOW_EXPIRED` and `CLOSE_INTERNAL_ERROR` in `replayrail.integrations.fastapi`.
 
 A browser client can react to them like this:
 
@@ -151,8 +150,8 @@ function connect() {
   };
 
   socket.onclose = (close) => {
-    if (close.code === 4400) {
-      return; // Invalid channel or cursor: fix the request instead of retrying it.
+    if (close.code === 4400 || close.code === 4403) {
+      return; // Invalid or forbidden: fix the request or the credentials instead of retrying.
     }
     if (close.code === 4410) {
       // Cursor too old: reload the current state from your API, then start live.
@@ -165,6 +164,8 @@ function connect() {
 
 connect();
 ```
+
+`subscribe()` also watches the WebSocket's `receive()` for the client's disconnect and stops reading as soon as it arrives, so a client that leaves an idle channel does not leave a read loop behind. Messages from the client are ignored. A custom WebSocket object without `receive()` is only noticed when a send fails.
 
 ## WebSocket Control Messages
 
@@ -187,6 +188,26 @@ socket.onmessage = (message) => {
 ```
 
 See [docs/design/websocket-protocol.md](docs/design/websocket-protocol.md) for the exact rules.
+
+## Authorizing Subscriptions
+
+Pass an `authorize` hook to decide, per channel, whether a client may subscribe:
+
+```python
+from fastapi import WebSocket
+
+from replayrail.integrations.fastapi import ReplayRailWebSocket
+
+
+async def authorize(websocket: WebSocket, channel: str) -> bool:
+    user = await current_user(websocket)
+    return user is not None and user.can_read(channel)
+
+
+ws = ReplayRailWebSocket(rail, authorize=authorize)
+```
+
+The hook receives the WebSocket, so it can read headers, cookies and query parameters. It can be a plain function or a coroutine. It runs for every subscription before the connection is accepted: after the channel is validated, and before any store lookup. If it returns false, the connection closes with 4403 `forbidden`; if it raises, with 1011.
 
 ## Event Envelope
 
@@ -303,6 +324,7 @@ You can use `redis.asyncio` directly. ReplayRail adds reusable application seman
 - Cursor-based recovery with `last_event_id`.
 - WebSocket close codes for invalid requests (4400), expired cursors (4410) and server errors (1011).
 - Opt-in WebSocket control messages: `replay_complete` and `closing`.
+- An `authorize` hook per channel, with close code 4403.
 - `ReplayRail.latest_cursor()` for live reads that do not skip events.
 - Basic stream retention through `maxlen`.
 - JSON serialization.

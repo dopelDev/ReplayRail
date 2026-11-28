@@ -1,6 +1,6 @@
 # Design: WebSocket Protocol
 
-Status: approved on 2026-11-28. Control messages are implemented in 0.2.21; the authorization hook is not implemented yet. This is step 1 of `ROADMAP.md`.
+Status: approved on 2026-11-28 and implemented: control messages in 0.2.21, the authorization hook in 0.2.22. This is step 1 of `ROADMAP.md`.
 
 ## Goals
 

@@ -594,3 +594,101 @@ async def test_control_messages_argument_overrides_the_query_parameter() -> None
 
     assert summary(forced_off) == []
     assert summary(forced_on) == [f"replay_complete:{existing.id}"]
+
+
+class CountingStore(MemoryEventStore):
+    """Records the store calls a subscription makes before reading."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls: list[str] = []
+
+    async def latest_cursor(self, channel: str) -> str:
+        self.calls.append("latest_cursor")
+        return await super().latest_cursor(channel)
+
+    async def replay(self, channel: str, *, after: str | None, limit: int) -> list[ReplayEvent]:
+        self.calls.append("replay")
+        return await super().replay(channel, after=after, limit=limit)
+
+
+class RecordingAuthorize:
+    """An authorize hook that always answers ``allowed`` and records its calls."""
+
+    def __init__(self, *, allowed: bool) -> None:
+        self.allowed = allowed
+        self.calls: list[tuple[Any, str]] = []
+
+    def __call__(self, websocket: Any, channel: str) -> bool:
+        self.calls.append((websocket, channel))
+        return self.allowed
+
+
+@pytest.mark.asyncio
+async def test_authorize_true_lets_the_subscription_run() -> None:
+    inner = MemoryEventStore()
+    first = await inner.publish(order_created())
+    authorize = RecordingAuthorize(allowed=True)
+    websocket = FakeWebSocket()
+
+    adapter = ReplayRailWebSocket(make_rail(ReadHookStore(inner, reads=1)), authorize=authorize)
+    await adapter.subscribe(websocket, channel="orders", last_event_id="0-0")
+
+    assert summary(websocket) == [f"event:{first.id}"]
+    assert authorize.calls == [(websocket, "orders")]
+
+
+@pytest.mark.asyncio
+async def test_authorize_false_closes_with_4403_without_touching_the_store() -> None:
+    store = CountingStore()
+    websocket = with_control(FakeWebSocket())
+
+    adapter = ReplayRailWebSocket(make_rail(store), authorize=RecordingAuthorize(allowed=False))
+    await adapter.subscribe(websocket, channel="orders")
+
+    assert websocket.accept_calls == 1
+    assert websocket.sent == [{"control": "closing", "code": 4403, "reason": "forbidden"}]
+    assert websocket.closed == [(4403, "forbidden")]
+    assert store.calls == []
+
+
+@pytest.mark.asyncio
+async def test_async_authorize_is_awaited() -> None:
+    async def deny(websocket: Any, channel: str) -> bool:
+        del websocket, channel
+        return False
+
+    websocket = FakeWebSocket()
+
+    adapter = ReplayRailWebSocket(make_rail(MemoryEventStore()), authorize=deny)
+    await adapter.subscribe(websocket, channel="orders")
+
+    assert websocket.closed == [(4403, "forbidden")]
+
+
+@pytest.mark.asyncio
+async def test_authorize_error_closes_with_1011() -> None:
+    def broken(websocket: Any, channel: str) -> bool:
+        del websocket, channel
+        raise RuntimeError("authorization backend unavailable")
+
+    websocket = with_control(FakeWebSocket())
+
+    adapter = ReplayRailWebSocket(make_rail(MemoryEventStore()), authorize=broken)
+    with pytest.raises(WebSocketDeliveryError):
+        await adapter.subscribe(websocket, channel="orders")
+
+    assert websocket.sent == [{"control": "closing", "code": 1011, "reason": "internal_error"}]
+    assert websocket.closed == [(1011, "internal_error")]
+
+
+@pytest.mark.asyncio
+async def test_authorize_is_not_called_for_an_invalid_channel() -> None:
+    authorize = RecordingAuthorize(allowed=True)
+    websocket = FakeWebSocket()
+
+    adapter = ReplayRailWebSocket(make_rail(MemoryEventStore()), authorize=authorize)
+    await adapter.subscribe(websocket, channel="orders!")
+
+    assert websocket.closed == [(4400, "invalid_channel")]
+    assert authorize.calls == []
