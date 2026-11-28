@@ -2,6 +2,23 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.3.3 - 2026-11-28
+
+### Fixed
+
+- `PostgresEventStore` could drop events silently. Its `replay()` and `read()` checked
+  retention and read the batch in two statements, each with its own snapshot, so a
+  publish that trimmed the channel between them made the batch skip events with no
+  error. The two queries now share one short `REPEATABLE READ`, read-only transaction
+  (RR-CUR-01 in the cursor review). A deterministic test pauses the store between the
+  two statements to reproduce it.
+
+### Changed
+
+- `ROADMAP.md` lists the planned phases of steps 6 to 10, with their versions: A1 to A6
+  for the 0.3.x consolidation, B1 to B3 for a backend-neutral cursor contract, and C1 to
+  D3 for the NATS JetStream and Kafka/Redpanda backends.
+
 ## 0.3.2 - 2026-11-28
 
 ### Changed
