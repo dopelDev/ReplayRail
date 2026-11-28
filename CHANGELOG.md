@@ -2,6 +2,16 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.12 - 2026-11-28
+
+### Fixed
+
+- A live WebSocket subscription (no `last_event_id` with `default_start_position="latest"`,
+  or `last_event_id=$`) looks up its start before the connection is accepted. Before, an
+  event published right after the client saw the connection open, but before the lookup,
+  was skipped. Errors from the lookup still close the connection with a code after
+  accepting it.
+
 ## 0.2.11 - 2026-11-28
 
 ### Changed
