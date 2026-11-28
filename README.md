@@ -339,3 +339,5 @@ ReplayRail prioritizes correctness and simplicity.
 - The WebSocket integration uses one blocking read loop per WebSocket subscription. Future versions may add a local per-channel fanout manager so multiple WebSocket clients subscribed to the same channel share one Redis read loop per process.
 - Replay recovery is bounded by stream retention. ReplayRail can signal expired windows only when the backend can determine that a cursor is older than retained history. Over a WebSocket, an expired cursor closes the connection with 4410.
 - `actor` and `metadata` are preserved and delivered as audit context, but ReplayRail does not provide a compliance archive or authorization framework.
+
+Planned work, including the per-channel fanout manager, is listed in `ROADMAP.md` in the repository.

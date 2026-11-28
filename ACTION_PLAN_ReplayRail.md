@@ -4,7 +4,9 @@
 > **Python package:** `replayrail`  
 > **Description:** Durable, replayable and auditable realtime events for Python WebSockets, powered by Redis Streams.
 
-This document is written as an implementation plan for a coding agent working inside the repository.
+> **Status: historical.** This plan was completed through v0.2.0, published to PyPI on 2026-07-09. It is kept for reference only, and its instructions no longer apply, including section 24. Its Python 3.11 and 3.12 targets were replaced by the Python 3.14 requirement in 0.2.1. For current behavior, see `README.md` and `CHANGELOG.md`; for the release process, `RELEASE.md`; for planned work, `ROADMAP.md`.
+
+This document was written as an implementation plan for a coding agent working inside the repository.
 
 ---
 
@@ -1210,6 +1212,8 @@ Exit criteria:
 ---
 
 ## 24. Final instruction to the coding agent
+
+> Historical: this instruction no longer applies. See the status note at the top of this document.
 
 Continue ReplayRail development according to the release milestone plan.
 
