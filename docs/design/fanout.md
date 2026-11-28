@@ -60,14 +60,10 @@ The initial replay and the authorization, control-message and observer behavior 
 
 ## Known Issue Found While Designing
 
-This issue predates fanout and is not caused by it.
+Fixed in 0.2.27. It predated fanout and was not caused by it.
 
-- The `block_ms` argument of a store's `read()` means opposite things in the two stores. In Redis, `None` returns at once and `0` blocks until an event arrives. In memory, `None` blocks until an event arrives and `0` returns at once.
-- `ReplayRail.read()` passes `websocket_read_block_ms` to the store, and the config accepts 0. With the memory store and `websocket_read_block_ms=0`, every live read returns at once without yielding to the event loop, so a single live subscription stalls the whole process.
-- Checked on 2026-11-28 in the test image (Python 3.14):
-  - during 2000 empty memory reads with `block_ms=0`, another task never ran;
-  - 2 s after a live subscription started with `websocket_read_block_ms=0`, a heartbeat task had not run again.
-- Catch-up uses `replay()`, so it does not depend on this. The shared loop would have the same problem as today's per-subscription loop. The fix is a separate step.
+- The `block_ms` argument of a store's `read()` meant opposite things in the two stores. With the memory store and `websocket_read_block_ms=0`, every live read returned at once without yielding to the event loop, so a single live subscription stalled the whole process.
+- Both stores now give `block_ms` the meaning Redis `XREAD` gives it: `None` returns at once, `0` waits until an event arrives, and a positive value waits at most that many milliseconds. The shared loop reads with `websocket_read_block_ms` and works with any valid value.
 
 ## Tests To Write
 

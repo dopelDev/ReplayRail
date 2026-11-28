@@ -133,6 +133,11 @@ class ReplayRail:
         block_ms: int | None = None,
         limit: int | None = None,
     ) -> list[ReplayEvent]:
+        """Return up to ``limit`` events after ``after``, waiting for new ones if needed.
+
+        ``block_ms`` defaults to ``config.websocket_read_block_ms``. ``0`` waits until an
+        event arrives, and a positive value waits at most that many milliseconds.
+        """
         validate_channel(channel)
         validate_stream_cursor(after, allow_live=True)
         resolved_limit = self._resolve_limit(limit)

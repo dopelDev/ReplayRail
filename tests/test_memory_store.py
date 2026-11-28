@@ -171,6 +171,53 @@ async def test_blocking_read_returns_new_event() -> None:
 
 
 @pytest.mark.asyncio
+async def test_read_without_block_ms_returns_at_once() -> None:
+    store = MemoryEventStore()
+
+    events = await asyncio.wait_for(
+        store.read("orders", after="0-0", block_ms=None, limit=10), timeout=1
+    )
+
+    assert events == []
+
+
+@pytest.mark.asyncio
+async def test_read_with_block_ms_zero_waits_until_an_event_arrives() -> None:
+    store = MemoryEventStore()
+    reader = asyncio.create_task(store.read("orders", after="0-0", block_ms=0, limit=10))
+    await asyncio.sleep(0.05)
+    assert not reader.done()
+
+    published = await store.publish(NewEvent(channel="orders", type="order.created", payload={}))
+    events = await asyncio.wait_for(reader, timeout=1)
+
+    assert [event.id for event in events] == [published.id]
+
+
+@pytest.mark.asyncio
+async def test_read_with_block_ms_returns_empty_after_the_timeout() -> None:
+    store = MemoryEventStore()
+
+    events = await asyncio.wait_for(
+        store.read("orders", after="0-0", block_ms=20, limit=10), timeout=1
+    )
+
+    assert events == []
+
+
+@pytest.mark.asyncio
+async def test_closing_the_store_ends_a_waiting_read() -> None:
+    store = MemoryEventStore()
+    reader = asyncio.create_task(store.read("orders", after="0-0", block_ms=0, limit=10))
+    await asyncio.sleep(0.01)
+
+    await store.close()
+
+    with pytest.raises(StoreError):
+        await asyncio.wait_for(reader, timeout=1)
+
+
+@pytest.mark.asyncio
 async def test_memory_store_default_idempotency_behavior_is_unchanged() -> None:
     store = MemoryEventStore()
     event = NewEvent(channel="orders", type="order.created", payload={}, event_id="evt_123")

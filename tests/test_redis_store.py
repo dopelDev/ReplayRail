@@ -140,6 +140,31 @@ async def test_blocking_read_gets_newly_published_event(redis_store: RedisStream
 
 
 @pytest.mark.asyncio
+async def test_read_without_block_ms_returns_at_once(redis_store: RedisStreamStore) -> None:
+    events = await asyncio.wait_for(
+        redis_store.read("orders", after="0-0", block_ms=None, limit=10), timeout=1
+    )
+
+    assert events == []
+
+
+@pytest.mark.asyncio
+async def test_read_with_block_ms_zero_waits_until_an_event_arrives(
+    redis_store: RedisStreamStore,
+) -> None:
+    reader = asyncio.create_task(redis_store.read("orders", after="0-0", block_ms=0, limit=10))
+    await asyncio.sleep(0.05)
+    assert not reader.done()
+
+    published = await redis_store.publish(
+        NewEvent(channel="orders", type="order.created", payload={})
+    )
+    events = await asyncio.wait_for(reader, timeout=2)
+
+    assert [event.id for event in events] == [published.id]
+
+
+@pytest.mark.asyncio
 async def test_maxlen_is_passed_to_redis(redis_store: RedisStreamStore) -> None:
     for index in range(5):
         await redis_store.publish(

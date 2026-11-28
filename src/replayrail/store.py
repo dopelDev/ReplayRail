@@ -29,6 +29,13 @@ class EventStore(Protocol):
         after: str,
         block_ms: int | None,
         limit: int,
-    ) -> list[ReplayEvent]: ...
+    ) -> list[ReplayEvent]:
+        """Return up to ``limit`` events after ``after``, waiting for new ones if needed.
+
+        ``block_ms`` has the meaning Redis XREAD gives it: ``None`` returns at once, ``0``
+        waits until an event arrives, and a positive value waits at most that many
+        milliseconds.
+        """
+        ...
 
     async def close(self) -> None: ...

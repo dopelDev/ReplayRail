@@ -11,6 +11,8 @@ class ReplayRailConfig:
     default_replay_limit: int = 100
     max_stream_length: int | None = 10_000
     trim_approximate: bool = True
+    # How long each live WebSocket read waits for new events, in milliseconds; 0 waits
+    # until an event arrives.
     websocket_read_block_ms: int = 5_000
     websocket_batch_size: int = 100
     default_start_position: str = "latest"

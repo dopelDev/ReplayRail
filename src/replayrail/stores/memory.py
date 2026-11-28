@@ -113,29 +113,37 @@ class MemoryEventStore:
         block_ms: int | None,
         limit: int,
     ) -> list[ReplayEvent]:
+        """Return up to ``limit`` events after ``after``, waiting for new ones if needed.
+
+        ``block_ms`` has the meaning Redis XREAD gives it: ``None`` returns at once, ``0``
+        waits until an event arrives, and a positive value waits at most that many
+        milliseconds. Closing the store ends a waiting read with StoreError.
+        """
         self._ensure_open()
         validate_stream_cursor(after, allow_live=True)
         condition = self._condition_for(channel)
-        timeout = None if block_ms is None else block_ms / 1000
         async with condition:
             cursor = self._latest_id(channel) if after == "$" else after
-            deadline = None if timeout is None else asyncio.get_running_loop().time() + timeout
-            while True:
-                events = self._events_after(channel, after=cursor, limit=limit)
-                if events:
-                    return events
-                if timeout is not None and timeout <= 0:
-                    return []
+            events = self._events_after(channel, after=cursor, limit=limit)
+            if events or block_ms is None:
+                return events
+            loop = asyncio.get_running_loop()
+            deadline = None if block_ms == 0 else loop.time() + block_ms / 1000
+            while not events:
                 if deadline is None:
                     await condition.wait()
-                    continue
-                remaining = deadline - asyncio.get_running_loop().time()
-                if remaining <= 0:
-                    return []
-                try:
-                    await asyncio.wait_for(condition.wait(), timeout=remaining)
-                except TimeoutError:
-                    return []
+                else:
+                    remaining = deadline - loop.time()
+                    if remaining <= 0:
+                        return []
+                    try:
+                        await asyncio.wait_for(condition.wait(), timeout=remaining)
+                    except TimeoutError:
+                        return []
+                # close() wakes every waiting read.
+                self._ensure_open()
+                events = self._events_after(channel, after=cursor, limit=limit)
+            return events
 
     async def latest_cursor(self, channel: str) -> str:
         self._ensure_open()

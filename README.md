@@ -112,6 +112,8 @@ The live-only cursor `$` is accepted for blocking reads and WebSocket startup. I
 
 For `latest`, and for `last_event_id=$`, the WebSocket integration looks up the newest event ID once with `ReplayRail.latest_cursor()`, before it accepts the connection, and reads after it, so no event published once the client sees the connection open is skipped. Custom stores should implement an async `latest_cursor(channel)` that returns the newest stream ID, or `0-0` for an empty channel. Without it, `latest_cursor()` returns `$`, which a store resolves again on every read, so events published between two reads can be missed.
 
+Each live WebSocket read waits up to `ReplayRailConfig.websocket_read_block_ms` for new events (5000 by default); `0` waits until an event arrives. Custom stores should give the `block_ms` argument of `read()` the meaning Redis `XREAD` gives it: `None` returns at once, `0` waits until an event arrives, and a positive value waits at most that many milliseconds.
+
 ## Retention
 
 `ReplayRailConfig.max_stream_length` is passed to stores as the stream `maxlen` retention setting. The Redis backend forwards it to `XADD`; the memory backend applies the same observable trimming behavior for tests and local development.

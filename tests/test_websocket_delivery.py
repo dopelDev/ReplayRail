@@ -389,6 +389,30 @@ async def test_idle_subscription_stops_reading_when_the_client_disconnects() -> 
 
 
 @pytest.mark.asyncio
+async def test_memory_live_reads_with_block_ms_zero_wait_for_events() -> None:
+    # Each read waits until an event arrives. If a read returned at once instead, the
+    # reads would spin without yielding until the hook ends the subscription.
+    store = ReadHookStore(MemoryEventStore(), reads=50)
+    websocket = ScriptedReceiveWebSocket()
+    rail = make_rail(store, websocket_read_block_ms=0)
+    subscription = asyncio.create_task(
+        ReplayRailWebSocket(rail).subscribe(websocket, channel="orders")
+    )
+    await wait_for_reads(store, 1)
+
+    published = await store.inner.publish(order_created())
+    for _ in range(100):
+        if websocket.sent:
+            break
+        await asyncio.sleep(0.01)
+    await websocket.incoming.put({"type": "websocket.disconnect", "code": 1000})
+    await asyncio.wait_for(subscription, timeout=1)
+
+    assert summary(websocket) == [f"event:{published.id}"]
+    assert len(store.read_cursors) == 2
+
+
+@pytest.mark.asyncio
 async def test_client_messages_do_not_end_the_subscription() -> None:
     store = ReadHookStore(MemoryEventStore(), reads=1000)
     websocket = ScriptedReceiveWebSocket()
