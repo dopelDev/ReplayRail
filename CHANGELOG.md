@@ -2,6 +2,13 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.23 - 2026-11-28
+
+### Added
+
+- Added the design of the observability hooks (`ReplayRailObserver`, delivery latency,
+  observer error handling) in `docs/design/observability.md`. Nothing is implemented yet.
+
 ## 0.2.22 - 2026-11-28
 
 ### Added
