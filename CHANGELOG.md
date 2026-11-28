@@ -2,6 +2,14 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.20 - 2026-11-28
+
+### Added
+
+- Added the design of the WebSocket control messages (`replay_complete`, `closing`) and of
+  the authorization hook in `docs/design/websocket-protocol.md`. Nothing is implemented
+  yet.
+
 ## 0.2.19 - 2026-11-28
 
 ### Changed
