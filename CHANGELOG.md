@@ -2,6 +2,16 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.24 - 2026-11-28
+
+### Added
+
+- Observability hooks: `ReplayRail(store, observer=...)` takes a `ReplayRailObserver`, whose
+  methods do nothing by default. It reports `published` when an event is stored,
+  `replayed` with the event count after a replay, and `failed` when `publish()`,
+  `replay()` or `read()` raises `StoreError` or an unexpected exception. An observer that
+  raises is logged under the `replayrail` logger and never stops the operation.
+
 ## 0.2.23 - 2026-11-28
 
 ### Added
