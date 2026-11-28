@@ -11,9 +11,8 @@ ReplayRail uses Docker as the authoritative local release gate.
 
 ## Versioning
 
-- Until 0.3.0, each completed phase of work is released as the next patch version: 0.2.2, 0.2.3, and so on. Patch numbers do not roll over, so 0.2.10 follows 0.2.9.
+- Each completed phase of work is released as the next patch version: 0.2.2, 0.2.3 and so on in the 0.2.x series, which 0.3.0 closed, and 0.3.1, 0.3.2 and so on after it. Patch numbers do not roll over, so 0.2.10 follows 0.2.9.
 - A phase that changes nothing in the repository gets no version.
-- 0.3.0 closes the 0.2.x series.
 - Patch versions are tagged on both remotes. A version is published to PyPI only when the maintainer decides to publish it; see "Publishing To PyPI".
 
 ## Preconditions
