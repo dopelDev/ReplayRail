@@ -47,7 +47,7 @@ Idempotency follows the memory and Redis stores. A duplicate `event_id` with the
 ## Retention
 
 - With `maxlen`, a publish deletes the channel's oldest events beyond `maxlen`. With `approximate=True` (the default of `ReplayRailConfig.trim_approximate`), it waits until the excess reaches 10% of `maxlen`, so most publishes delete nothing. Like Redis, it never keeps fewer than `maxlen` events.
-- A cursor older than the oldest retained event raises `ReplayWindowExpiredError`. This is the rule the other stores use, including the conservative case that the README describes. `replay()` and `read()` check it on every call, with one indexed query.
+- A cursor older than the oldest retained event raises `ReplayWindowExpiredError`. This is the rule the other stores use, including the conservative case that the README describes. `replay()` and `read()` check it on every call, with one indexed query. Since 0.3.3 the check and the batch read run in one short `REPEATABLE READ`, read-only transaction, so a trim that commits between them cannot drop events from the batch (RR-CUR-01 in the cursor review). No transaction stays open while a read waits for a notification.
 
 ## Waiting For Events
 

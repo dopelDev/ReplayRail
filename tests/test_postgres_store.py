@@ -14,7 +14,7 @@ from uuid import uuid4
 import pytest
 
 from replayrail import ReplayRail, ReplayRailConfig
-from replayrail.errors import StoreError
+from replayrail.errors import ReplayWindowExpiredError, StoreError
 from replayrail.events import NewEvent, stream_id_gt
 from replayrail.integrations.fastapi import ReplayRailWebSocket
 from replayrail.stores.postgres import PostgresEventStore
@@ -224,3 +224,87 @@ async def test_a_websocket_session_replays_and_follows_the_channel(make_store: A
 
     assert [message["id"] for message in websocket.sent] == [missed.id, live.id]
     assert websocket.closed == []
+
+
+class PausingPool:
+    """Delegates to an asyncpg pool. Once, right after ``query`` returns, its connection
+    waits for ``resume``, so that a test can act between two statements of the store."""
+
+    def __init__(self, pool: Any, query: str) -> None:
+        self._pool = pool
+        self._query = query
+        self.paused = asyncio.Event()
+        self.resume = asyncio.Event()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._pool, name)
+
+    def acquire(self) -> Any:
+        return _PausingAcquire(self, self._pool.acquire())
+
+    async def after_query(self, query: str) -> None:
+        if query == self._query and not self.paused.is_set():
+            self.paused.set()
+            await self.resume.wait()
+
+
+class _PausingAcquire:
+    def __init__(self, owner: PausingPool, context: Any) -> None:
+        self._owner = owner
+        self._context = context
+
+    async def __aenter__(self) -> Any:
+        return _PausingConnection(self._owner, await self._context.__aenter__())
+
+    async def __aexit__(self, *exc_info: object) -> Any:
+        return await self._context.__aexit__(*exc_info)
+
+
+class _PausingConnection:
+    def __init__(self, owner: PausingPool, connection: Any) -> None:
+        self._owner = owner
+        self._connection = connection
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._connection, name)
+
+    async def fetchrow(self, query: str, *args: Any) -> Any:
+        row = await self._connection.fetchrow(query, *args)
+        await self._owner.after_query(query)
+        return row
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["replay", "read"])
+async def test_a_trim_between_the_retention_check_and_the_read_drops_nothing(
+    make_store: Any,
+    pool: Any,
+    operation: str,
+) -> None:
+    store = await make_store()
+    events = [await store.publish(order_created(), maxlen=5, approximate=False) for _ in range(5)]
+    cursor = events[1].id
+    # A second store on the same tables, whose connection pauses once right after the
+    # retention check, before the batch read (RR-CUR-01).
+    paused = PausingPool(pool, store._oldest)
+    reader = PostgresEventStore(paused, table_prefix=store.table_prefix)
+    if operation == "replay":
+        reading = asyncio.create_task(reader.replay("orders", after=cursor, limit=10))
+    else:
+        reading = asyncio.create_task(reader.read("orders", after=cursor, block_ms=None, limit=10))
+    await asyncio.wait_for(paused.paused.wait(), timeout=5)
+
+    # With maxlen=3, two more events delete every event up to and including events[3].
+    for _ in range(2):
+        await store.publish(order_created(), maxlen=3, approximate=False)
+    paused.resume.set()
+
+    try:
+        result = await asyncio.wait_for(reading, timeout=5)
+    except ReplayWindowExpiredError:
+        result = None  # An explicit error is a correct answer.
+    finally:
+        await reader.close()
+    if result is not None:
+        # Otherwise the batch must continue right after the cursor, without a gap.
+        assert [event.id for event in result][:3] == [event.id for event in events[2:5]]

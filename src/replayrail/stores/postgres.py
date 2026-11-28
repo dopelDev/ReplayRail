@@ -362,15 +362,23 @@ class PostgresEventStore:
     ) -> list[ReplayEvent]:
         try:
             async with self._pool.acquire() as connection:
-                if after is not None and after != "0-0":
-                    oldest = await connection.fetchrow(self._oldest, channel)
-                    oldest_id = None if oldest is None else (oldest["ms"], oldest["seq"])
-                    if oldest_id is not None and parse_stream_id(after) < oldest_id:
-                        raise ReplayWindowExpiredError(
-                            "requested replay cursor is older than retained history"
+                if after is None or after == "0-0":
+                    # Nothing to check: one statement reads under its own snapshot.
+                    rows = await connection.fetch(self._events_after_sql, channel, 0, 0, limit)
+                else:
+                    # The retention check and the batch read share one snapshot, so a
+                    # trim that commits between them cannot drop events from the batch.
+                    async with connection.transaction(isolation="repeatable_read", readonly=True):
+                        oldest = await connection.fetchrow(self._oldest, channel)
+                        oldest_id = None if oldest is None else (oldest["ms"], oldest["seq"])
+                        ms, seq = parse_stream_id(after)
+                        if oldest_id is not None and (ms, seq) < oldest_id:
+                            raise ReplayWindowExpiredError(
+                                "requested replay cursor is older than retained history"
+                            )
+                        rows = await connection.fetch(
+                            self._events_after_sql, channel, ms, seq, limit
                         )
-                ms, seq = (0, 0) if after is None else parse_stream_id(after)
-                rows = await connection.fetch(self._events_after_sql, channel, ms, seq, limit)
         except ReplayRailError:
             raise
         except Exception as exc:

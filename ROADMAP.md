@@ -55,7 +55,7 @@ Done in 0.3.2.
 
 | Phase | Version | Work | Done when |
 |---|---|---|---|
-| A1 | 0.3.3 | RR-CUR-01: a deterministic test that trims the history between PostgreSQL's retention check and its batch read, then both queries under one snapshot. | The batch comes back complete, or with an explicit error. |
+| A1 | 0.3.3 (done) | RR-CUR-01: a deterministic test that trims the history between PostgreSQL's retention check and its batch read, then both queries under one snapshot. | The batch comes back complete, or with an explicit error. |
 | A2 | 0.3.4 | RR-CUR-02: the same for Redis `replay()`, which the fanout catch-up also uses. Also partial and empty batches, a fully deleted history, and a trim during a catch-up. | No event is dropped silently within the contract. |
 | A3 | 0.3.5 | RR-CUR-03, design: `docs/design/cursor-contract.md`. It covers the order per channel, the scope of a cursor, the `0-0` and `$` sentinels, the cut-off that `latest_cursor()` returns, the handoff from replay to live, and 4410 and 4429. | The design is approved. |
 | A4 | 0.3.6 | RR-CUR-03, tests: the items of the checklist in section 8.1 of the review that apply today, in `tests/test_store_contract.py`. | Every store passes, or its limit is documented. |
