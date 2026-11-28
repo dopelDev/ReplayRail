@@ -268,7 +268,7 @@ You can use `redis.asyncio` directly. ReplayRail adds reusable application seman
 
 `redis.asyncio` gives you Redis commands. ReplayRail gives your WebSocket application a durable realtime event contract.
 
-## Included In v0.2
+## Included
 
 - Python package named `replayrail`.
 - Core event models and validation.
@@ -313,7 +313,7 @@ twine check dist/*
 
 `pyproject.toml` only sets a minimum `hatchling` version in `[build-system]`, so other builders can use newer ones.
 
-## Intentionally Not Included In v0.2
+## Intentionally Not Included
 
 - database sessions, commits, or rollbacks;
 - SQLAlchemy models;
@@ -334,7 +334,7 @@ twine check dist/*
 
 ## Known Limitation
 
-v0.2 prioritizes correctness and simplicity.
+ReplayRail prioritizes correctness and simplicity.
 
 - The WebSocket integration uses one blocking read loop per WebSocket subscription. Future versions may add a local per-channel fanout manager so multiple WebSocket clients subscribed to the same channel share one Redis read loop per process.
 - Replay recovery is bounded by stream retention. ReplayRail can signal expired windows only when the backend can determine that a cursor is older than retained history. Over a WebSocket, an expired cursor closes the connection with 4410.
