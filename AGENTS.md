@@ -10,35 +10,35 @@ This file works as is: every value has a working default. Replace any value to a
 
 PROJECT FIELDS:
 - repo_name: auto (repository directory name)
-- owner_or_team: unknown
+- owner_or_team: dopelDev
 - project_type: auto (README and repository structure)
 - primary_language: auto (most common source language)
 - runtime: auto (build, container, and version files)
 - package_manager: auto (manifests and lockfiles)
-- test_command: auto (Makefile, package scripts, CI config)
+- test_command: `docker compose run --rm test` (the Docker gate: pytest, ruff, mypy, build and twine check; see RELEASE.md)
 - lint_or_format_command: auto (same sources as test_command)
-- ci_path: auto (.github/workflows/, .gitea/workflows/, .gitlab-ci.yml, or similar)
+- ci_path: `.gitea/workflows/` (Gitea, the `origin` remote) and `.github/workflows/` (GitHub: CI and the PyPI publish workflows)
 
 PURPOSE:
 - what the repo does: auto (summary of the README, labeled as such)
-- business outcome enabled: unknown
+- business outcome enabled: realtime delivery without lost events: clients receive every event even after a disconnect, with an auditable history
 - why an AI agent is useful here: faster analysis, documentation, and scoped changes under the rules in this file
 
 PROJECT CONTEXT:
 - domain_areas: auto (3 to 6 areas from top-level directories and README sections)
-- intended_users: unknown
+- intended_users: Python teams using FastAPI and Redis that need realtime events which recover after a reconnect
 - critical_integrations: auto (external services named in config, container, and CI files)
 - data_storage: auto (databases, volumes, and storage named in config files)
 - deployment_mode: auto (container when Dockerfile or compose files exist, otherwise local); write one to fix it: local | container | cloud | hybrid
 
 CUSTOMIZATION CHECKLIST (optional; the file works without it):
-[ ] Replace the auto and unknown values that matter for this project
+[x] Replace the auto and unknown values that matter for this project
 [ ] Adjust the key areas (3 to 6)
 [ ] Review the global rules
 [ ] Choose the default mode in AGENT MODE STATE
 [ ] Remove the workflows this project does not use from WORKFLOW INDEX
 [ ] Add repo-specific prohibitions (secrets, destructive commands, approvals)
-[ ] List this repo's rate-limited services under EXTERNAL ACCESS AND SERVICE LIMITS
+[x] List this repo's rate-limited services under EXTERNAL ACCESS AND SERVICE LIMITS
 
 GLOBAL RULES:
 - Do not assume intent.
@@ -148,7 +148,10 @@ Request pacing (every service):
 - Reuse earlier responses and local copies instead of repeating identical requests.
 
 Rate-limited services (any service with request limits or quotas):
-- Rate-limited services in this repo: auto (registries in Dockerfiles and compose files, CI configuration, API clients, email settings); name them in the plan or final report. Write an explicit list here to fix it.
+- Rate-limited services in this repo; name them in the plan or final report:
+  - Docker Hub: the `python:3.14-slim` and `redis:8` images, pulled by local and CI builds.
+  - PyPI: the pypi.org index and files.pythonhosted.org downloads during image builds, isolated builds and lock refreshes, plus uploads when publishing, which the user runs.
+  - GitHub Actions and Gitea Actions: one CI run per push to `main`.
 - Before heavy use of a service, find its documented limit (official docs or rate-limit headers) and cite it.
 - Use at most 20% of a known limit per task, leaving room for the user, CI, and other machines that share the account or IP; ask before going beyond.
 - When the service offers a way to read the remaining quota without consuming it (rate-limit headers such as `ratelimit-remaining` or `x-ratelimit-remaining`, a limit endpoint), read it before a batch of requests and report it.
@@ -172,6 +175,7 @@ Retry after a limit is hit (any service):
 Example: Docker Hub (container registries):
 - Limits (https://docs.docker.com/docker-hub/usage/pulls/, accessed 2026-11-16): 100 pulls per 6 h per IPv4 address or IPv6 /64 subnet when anonymous; 200 per 6 h for an authenticated Personal account. Each image manifest GET counts (one per architecture); HEAD requests do not. Image builds (`FROM`) and CI runners count too.
 - A separate abuse limit covers every Docker Hub request (web, API, pulls) per IP and returns a bare `429 Too Many Requests` (https://docs.docker.com/docker-hub/usage/, accessed 2026-11-16).
+- Observed on 2026-11-28: the quota check below returned `ratelimit-limit: 100;w=3600`, a one-hour window rather than the 6 h above. Read the header before relying on these figures.
 - Per-task budget (20%): 20 pulls anonymous, 40 authenticated.
 - Check local images first (`docker image inspect <image>`) and reuse the build cache; do not pull an image already present unless the task needs a newer digest.
 - Commands that may pull: `docker pull`, `docker build --pull`, `docker compose pull`, and any repo target that wraps them.
@@ -191,6 +195,6 @@ SETUP FOOTPRINT:
 - build flow: auto (build files)
 - run flow: auto (README, compose files, scripts)
 - test flow: auto (same as test_command)
-- deploy flow: auto (deploy scripts and targets, CI deploy jobs, infrastructure files); run by the user, see DEPLOY POLICY
+- deploy flow: manual PyPI publishing from GitHub Actions: "Publish to TestPyPI" (workflow_dispatch) and "Publish to PyPI" (a GitHub release or workflow_dispatch), as described in RELEASE.md; run by the user, see DEPLOY POLICY
 - known assumptions: none recorded
 - known risks: none recorded
