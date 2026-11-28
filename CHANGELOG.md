@@ -2,6 +2,17 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.19 - 2026-11-28
+
+### Changed
+
+- `ROADMAP.md` sets the priorities. Before 0.3.0: the WebSocket protocol, observability
+  hooks, per-channel fanout and a PostgreSQL backend. After 0.3.0: exporters and
+  dashboards, NATS and Kafka backends, and a frontend client. Advanced delivery is out of
+  scope.
+- The README's "Intentionally Not Included" list keeps only what stays out of scope and
+  points to `ROADMAP.md` for the planned items.
+
 ## 0.2.18 - 2026-11-28
 
 ### Changed
