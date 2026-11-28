@@ -2,6 +2,14 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.13 - 2026-11-28
+
+### Changed
+
+- The `dev` extra uses `httpx2` instead of `httpx`, which Starlette 1.10 deprecates for its
+  `TestClient`. `constraints-dev.txt` replaces `httpx` and `httpcore` with `httpx2`,
+  `httpcore2` and `truststore`, adds `websockets`, and keeps every other pin.
+
 ## 0.2.12 - 2026-11-28
 
 ### Fixed
