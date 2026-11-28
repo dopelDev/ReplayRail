@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .config import ReplayRailConfig
-from .errors import InvalidCursorError, ReplayRailError
+from .errors import InvalidCursorError, ReplayRailError, StoreError
 from .events import (
     JsonMapping,
     NewEvent,
@@ -17,6 +17,7 @@ from .events import (
     validate_event_type,
     validate_stream_cursor,
 )
+from .observer import Failed, Published, Replayed, ReplayRailObserver, notify
 from .serializers import JsonSerializer
 from .store import EventStore
 
@@ -27,9 +28,11 @@ class ReplayRail:
         store: EventStore,
         *,
         config: ReplayRailConfig | None = None,
+        observer: ReplayRailObserver | None = None,
     ) -> None:
         self.store = store
         self.config = config or ReplayRailConfig()
+        self.observer = observer
         self._apply_config_to_compatible_store()
 
     async def publish(
@@ -89,11 +92,18 @@ class ReplayRail:
         validate_event_id(event.event_id)
         self._validate_created_at(event.created_at)
         self._validate_event_serializable(event)
-        return await self.store.publish(
-            event,
-            maxlen=self.config.max_stream_length,
-            approximate=self.config.trim_approximate,
-        )
+        try:
+            stored = await self.store.publish(
+                event,
+                maxlen=self.config.max_stream_length,
+                approximate=self.config.trim_approximate,
+            )
+        except Exception as exc:
+            self._report_failure("publish", event.channel, exc)
+            raise
+        if self.observer is not None:
+            notify(self.observer.published, Published(stored))
+        return stored
 
     async def replay(
         self,
@@ -106,7 +116,14 @@ class ReplayRail:
         if after is not None:
             validate_stream_cursor(after, allow_live=True)
         resolved_limit = self._resolve_limit(limit)
-        return await self.store.replay(channel, after=after, limit=resolved_limit)
+        try:
+            events = await self.store.replay(channel, after=after, limit=resolved_limit)
+        except Exception as exc:
+            self._report_failure("replay", channel, exc)
+            raise
+        if self.observer is not None:
+            notify(self.observer.replayed, Replayed(channel, after, len(events)))
+        return events
 
     async def read(
         self,
@@ -120,12 +137,16 @@ class ReplayRail:
         validate_stream_cursor(after, allow_live=True)
         resolved_limit = self._resolve_limit(limit)
         resolved_block_ms = self.config.websocket_read_block_ms if block_ms is None else block_ms
-        return await self.store.read(
-            channel,
-            after=after,
-            block_ms=resolved_block_ms,
-            limit=resolved_limit,
-        )
+        try:
+            return await self.store.read(
+                channel,
+                after=after,
+                block_ms=resolved_block_ms,
+                limit=resolved_limit,
+            )
+        except Exception as exc:
+            self._report_failure("read", channel, exc)
+            raise
 
     async def latest_cursor(self, channel: str) -> str:
         """Return a cursor from which ``read()`` yields only events published from now on.
@@ -152,6 +173,15 @@ class ReplayRail:
         if inspect.isawaitable(result):
             return bool(await result)
         return bool(result)
+
+    def _report_failure(self, operation: str, channel: str, error: Exception) -> None:
+        # Invalid input, expired cursors and duplicates are ReplayRailErrors raised on
+        # purpose; only store failures and unexpected exceptions are failures.
+        if self.observer is None:
+            return
+        if isinstance(error, ReplayRailError) and not isinstance(error, StoreError):
+            return
+        notify(self.observer.failed, Failed(operation, channel, error))
 
     def _resolve_limit(self, limit: int | None) -> int:
         resolved = self.config.default_replay_limit if limit is None else limit

@@ -246,6 +246,35 @@ If the same `event_id` is reused for different content, ReplayRail raises `Dupli
 
 See [docs/idempotency.md](docs/idempotency.md).
 
+## Observability
+
+Pass an observer to count publishes and replays, and to see store failures, with the metrics library of your choice:
+
+```python
+from replayrail import Failed, Published, ReplayRail, ReplayRailObserver
+
+
+class Metrics(ReplayRailObserver):
+    def published(self, published: Published) -> None:
+        PUBLISHED.labels(published.event.channel).inc()
+
+    def failed(self, failed: Failed) -> None:
+        FAILURES.labels(failed.operation).inc()
+
+
+rail = ReplayRail(store, observer=Metrics())
+```
+
+The methods of `ReplayRailObserver` do nothing by default; override the ones you need. Each one receives a single immutable object:
+
+| Method | Fields | When |
+|---|---|---|
+| `published` | `event` | An event was stored, including a deduplicated one. |
+| `replayed` | `channel`, `after`, `count` | `replay()` returned `count` events. |
+| `failed` | `operation`, `channel`, `error` | `publish()`, `replay()` or `read()` raised `StoreError` or an unexpected exception. |
+
+Invalid input, expired cursors and duplicate events are not reported as failures. Observer methods run synchronously and should only record values. If one raises, ReplayRail logs the exception under the `replayrail` logger and the operation continues. See [docs/design/observability.md](docs/design/observability.md).
+
 ## RestaurantHUB Example
 
 ReplayRail core stays generic. RestaurantHUB can model application-specific behavior with channels and event types:
@@ -325,6 +354,7 @@ You can use `redis.asyncio` directly. ReplayRail adds reusable application seman
 - WebSocket close codes for invalid requests (4400), expired cursors (4410) and server errors (1011).
 - Opt-in WebSocket control messages: `replay_complete` and `closing`.
 - An `authorize` hook per channel, with close code 4403.
+- Observability hooks through `ReplayRailObserver`.
 - `ReplayRail.latest_cursor()` for live reads that do not skip events.
 - Basic stream retention through `maxlen`.
 - JSON serialization.

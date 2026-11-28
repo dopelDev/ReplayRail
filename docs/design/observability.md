@@ -1,6 +1,6 @@
 # Design: Observability Hooks
 
-Status: approved on 2026-11-28, not implemented yet. This is step 2 of `ROADMAP.md`.
+Status: approved on 2026-11-28. The core hooks (`published`, `replayed`, `failed`) are implemented in 0.2.24; the WebSocket hooks are not implemented yet. This is step 2 of `ROADMAP.md`.
 
 ## Goals
 
