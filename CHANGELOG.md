@@ -2,6 +2,16 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.21 - 2026-11-28
+
+### Added
+
+- Opt-in WebSocket control messages. A client connects with `?control=1`, or the
+  application passes `subscribe(..., control_messages=True)`. It then also receives
+  `{"control": "replay_complete", "cursor": ...}` once it has caught up with the history
+  that existed when it connected, and `{"control": "closing", "code": ..., "reason": ...}`
+  before a close. Without them, the connection carries only events, as before.
+
 ## 0.2.20 - 2026-11-28
 
 ### Added
