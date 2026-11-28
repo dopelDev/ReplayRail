@@ -2,6 +2,26 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.27 - 2026-11-28
+
+### Fixed
+
+- With the memory store and `websocket_read_block_ms=0`, a live WebSocket subscription no
+  longer stalls the whole process. `MemoryEventStore.read()` now gives `block_ms` the
+  meaning Redis `XREAD` gives it: `None` returns at once, `0` waits until an event
+  arrives, and a positive value waits at most that many milliseconds. Before, `0`
+  returned at once without yielding to the event loop.
+- Closing a `MemoryEventStore` ends a waiting read with `StoreError`. Before, the read
+  went back to waiting, until its timeout or, without one, forever.
+
+### Changed
+
+- `MemoryEventStore.read(block_ms=None)`, called directly, returns at once instead of
+  waiting for an event. `ReplayRail.read()` never passes `None` to the store: without
+  `block_ms`, it waits up to `websocket_read_block_ms`.
+- `EventStore.read()` and the README document this meaning of `block_ms` for custom
+  stores.
+
 ## 0.2.26 - 2026-11-28
 
 ### Added
