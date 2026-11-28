@@ -2,6 +2,23 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.2.29 - 2026-11-28
+
+### Added
+
+- Added the design of the PostgreSQL store in `docs/design/postgresql.md`.
+  - `PostgresEventStore` uses asyncpg, as the optional `postgres` extra, and writes in
+    its own transactions on a pool that the application passes in.
+  - A lock on each channel's row keeps IDs in commit order, without gaps.
+  - LISTEN/NOTIFY wakes the reads that wait for new events.
+  - The tables come from `create_tables()`, or from the documented SQL for the
+    application's own migrations.
+  - A contract test suite that every store runs comes first.
+
+  Nothing is implemented yet.
+- `ROADMAP.md` lists publishing inside the application's PostgreSQL transaction as an
+  idea to evaluate after 0.3.0.
+
 ## 0.2.28 - 2026-11-28
 
 ### Added
