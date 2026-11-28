@@ -2,7 +2,7 @@
 
 These are ReplayRail's planned features. They come from the list the original action plan deferred until after v0.2.0 (`ACTION_PLAN_ReplayRail.md`, "Deferred until after v0.2.0").
 
-None of them is designed yet. Each step starts with a short design, reviewed before any code is written. Until 0.3.0, every finished step ships as the next patch version; see "Versioning" in `RELEASE.md`.
+Each step starts with a short design in `docs/design/`, reviewed before any code is written. Until 0.3.0, every finished step ships as the next patch version; see "Versioning" in `RELEASE.md`.
 
 Priorities were set on 2026-11-28.
 
@@ -24,6 +24,8 @@ Done in 0.2.24 and 0.2.25. Design: `docs/design/observability.md`.
 - This step comes before fanout because it provides the measurements for it.
 
 ### 3. Per-Channel Fanout
+
+Design: `docs/design/fanout.md`.
 
 - One read loop per channel and process instead of one per WebSocket, with a queue per subscriber and a policy for slow clients.
 - It removes the known limitation described in the README.
