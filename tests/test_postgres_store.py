@@ -14,7 +14,12 @@ from uuid import uuid4
 import pytest
 
 from replayrail import ReplayRail, ReplayRailConfig
-from replayrail.errors import InvalidCursorError, ReplayWindowExpiredError, StoreError
+from replayrail.errors import (
+    CursorOutsideHistoryError,
+    InvalidCursorError,
+    ReplayWindowExpiredError,
+    StoreError,
+)
 from replayrail.events import NewEvent, parse_stream_id, stream_id_gt
 from replayrail.integrations.fastapi import ReplayRailWebSocket
 from replayrail.stores.postgres import PostgresEventStore
@@ -320,8 +325,10 @@ async def test_a_cursor_beyond_bigint_is_invalid(make_store: Any, cursor: str) -
         await store.replay("orders", after=cursor, limit=10)
     with pytest.raises(InvalidCursorError):
         await store.read("orders", after=cursor, block_ms=None, limit=10)
-    # The largest bigint is still a valid cursor, ahead of every event.
-    assert await store.replay("orders", after=f"{2**63 - 1}-{2**63 - 1}", limit=10) == []
+    # The largest bigint is a valid cursor: ahead of every event, it is outside the history
+    # rather than invalid.
+    with pytest.raises(CursorOutsideHistoryError):
+        await store.replay("orders", after=f"{2**63 - 1}-{2**63 - 1}", limit=10)
 
 
 @pytest.mark.asyncio
@@ -482,3 +489,23 @@ async def test_an_event_id_publishes_again_once_its_window_ends(
     assert stream_id_gt(second.id, first.id)
     replayed = await store.replay("orders", after=None, limit=10)
     assert [item.event_id for item in replayed] == ["late-retry", "late-retry"]
+
+
+@pytest.mark.asyncio
+async def test_a_history_whose_events_were_deleted_is_outside_the_history(
+    make_store: Any,
+    pool: Any,
+) -> None:
+    store = await make_store()
+    first, last = [await store.publish(order_created()) for _ in range(2)]
+    await pool.execute("TRUNCATE " + store.table_prefix + "_events")
+
+    # The channel's row still remembers the last position. A cursor before it has lost the
+    # events after it (docs/design/cursor-scope.md, rule 2); the last position lost nothing.
+    with pytest.raises(CursorOutsideHistoryError):
+        await store.replay("orders", after=first.id, limit=10)
+    assert await store.replay("orders", after=last.id, limit=10) == []
+    # A cursor ahead of that position is outside the history too (rule 1).
+    ahead = f"{parse_stream_id(last.id)[0] + 1}-0"
+    with pytest.raises(CursorOutsideHistoryError):
+        await store.replay("orders", after=ahead, limit=10)

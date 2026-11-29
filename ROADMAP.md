@@ -75,7 +75,7 @@ Done in 0.3.2.
 |---|---|---|---|
 | B1 | 0.3.9 (done) | Design for RR-CUR-04 and RR-CUR-05, in `docs/design/cursor-scope.md`: what a cursor belongs to (the channel, the storage and the generation of its history), cursors ahead of the newest event, recovery after a reset or after a history deleted outside ReplayRail (which no store detects today), and a native cursor per store versus a versioned token. Clients treat cursors as opaque strings. | The design is approved before the public API changes. |
 | B2 | 0.3.10 (done) | A cursor codec per store (`validate`, `compare`), so that the core and the fanout stop using the Redis-shaped `stream_id_*` functions. A store without `latest_cursor()` gets a `DeprecationWarning`, and the method becomes required in 0.4.0. | The shared suite passes, and existing `ms-seq` cursors keep working. |
-| B3 | 0.3.11 | A cursor outside the channel's current history closes with 4410 `cursor_outside_history`: one ahead of the newest event, or one into a deleted history. The cases that native cursors cannot detect are documented and pinned by tests, along with compatibility tests from sections 6.3 and 8.1 of the review. | A verifiable migration, or an explicit resynchronization. |
+| B3 | 0.3.11 (done) | A cursor outside the channel's current history closes with 4410 `cursor_outside_history`: one ahead of the newest event, or one into a deleted history. The cases that native cursors cannot detect are documented and pinned by tests, along with compatibility tests from sections 6.3 and 8.1 of the review. | A verifiable migration, or an explicit resynchronization. |
 
 ## After That: New Backends
 

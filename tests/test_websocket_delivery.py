@@ -638,6 +638,24 @@ async def test_reconnecting_with_an_earlier_cursor_delivers_the_later_events_aga
 
 
 @pytest.mark.asyncio
+async def test_a_cursor_outside_the_history_closes_with_4410() -> None:
+    inner = MemoryEventStore()
+    newest = await inner.publish(order_created())
+    ahead = f"{int(newest.id.split('-')[0]) + 3_600_000}-0"
+    websocket = with_control(FakeWebSocket())
+
+    await asyncio.wait_for(
+        ReplayRailWebSocket(make_rail(inner)).subscribe(
+            websocket, channel="orders", last_event_id=ahead
+        ),
+        timeout=5,
+    )
+
+    assert summary(websocket) == ["closing:4410"]
+    assert websocket.closed == [(4410, "cursor_outside_history")]
+
+
+@pytest.mark.asyncio
 async def test_closing_precedes_a_4410_close_without_replay_complete() -> None:
     inner = MemoryEventStore()
     first = await inner.publish(order_created(), maxlen=2)
@@ -1312,27 +1330,27 @@ async def test_a_live_start_ahead_of_the_loop_skips_what_it_already_has() -> Non
 
 
 @pytest.mark.asyncio
-async def test_a_cursor_ahead_of_every_event_does_not_move_the_loop() -> None:
+async def test_a_cursor_ahead_of_every_event_closes_without_touching_the_loop() -> None:
     inner = MemoryEventStore()
     store = ReadHookStore(inner, reads=10_000)
     adapter = ReplayRailWebSocket(make_rail(store))
     ahead, live = ScriptedReceiveWebSocket(), ScriptedReceiveWebSocket()
-    subscriptions = [
-        asyncio.create_task(
-            adapter.subscribe(ahead, channel="orders", last_event_id="9999999999999-0")
-        )
-    ]
+    subscription = asyncio.create_task(adapter.subscribe(live, channel="orders"))
     await wait_for_reads(store, 1)
-    subscriptions.append(asyncio.create_task(adapter.subscribe(live, channel="orders")))
-    await asyncio.sleep(0.05)
 
+    # The cursor is outside the history (docs/design/cursor-scope.md), so the subscription
+    # closes before it would join the loop.
+    await asyncio.wait_for(
+        adapter.subscribe(ahead, channel="orders", last_event_id="9999999999999-0"),
+        timeout=1,
+    )
     event = await inner.publish(order_created())
     await wait_until(lambda: len(live.sent) == 1, "the live subscriber to get the event")
-    await disconnect(ahead, live)
-    await asyncio.wait_for(asyncio.gather(*subscriptions), timeout=1)
+    await disconnect(live)
+    await asyncio.wait_for(subscription, timeout=1)
 
+    assert ahead.closed == [(4410, "cursor_outside_history")]
     assert summary(live) == event_lines([event])
-    assert ahead.sent == []
     assert "9999999999999-0" not in store.read_cursors
 
 

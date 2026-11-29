@@ -10,6 +10,7 @@ from typing import Any
 
 from replayrail.cursors import ChannelCursors, CursorCodec, MsSeqCodec
 from replayrail.errors import (
+    CursorOutsideHistoryError,
     DuplicateEventConflictError,
     DuplicateEventError,
     ReplayRailError,
@@ -310,7 +311,9 @@ class PostgresEventStore:
             _validate_cursor(channel, after)
         if after == "$":
             return []
-        return await self._events_after(channel, after, limit, operation="replay")
+        return await self._events_after(
+            channel, after, limit, operation="replay", check_history=True
+        )
 
     async def read(
         self,
@@ -401,6 +404,7 @@ class PostgresEventStore:
         limit: int,
         *,
         operation: str,
+        check_history: bool = False,
     ) -> list[ReplayEvent]:
         try:
             async with self._pool.acquire() as connection:
@@ -421,6 +425,11 @@ class PostgresEventStore:
                         rows = await connection.fetch(
                             self._events_after_sql, channel, ms, seq, limit
                         )
+                        if check_history and not rows:
+                            latest = await connection.fetchrow(self._latest, channel)
+                            _raise_if_outside_history(
+                                (ms, seq), latest, retained=oldest_id is not None
+                            )
         except ReplayRailError:
             raise
         except Exception as exc:
@@ -527,6 +536,22 @@ def _render(template: str, names: Mapping[str, str]) -> str:
     for key, value in names.items():
         template = template.replace("{" + key + "}", value)
     return template
+
+
+def _raise_if_outside_history(
+    position: tuple[int, int], latest: Mapping[str, Any] | None, *, retained: bool
+) -> None:
+    """Raise CursorOutsideHistoryError for a cursor outside the channel's current history.
+
+    replay() calls it after an empty batch, under the snapshot of the retention check
+    (docs/design/cursor-scope.md). Rule 1: the cursor is ahead of the channel's last
+    position, or the channel has no row. Rule 2: no event is left, but the channel's row
+    remembers a later position, so the events after the cursor existed and are gone.
+    """
+    if latest is None or position > (latest["last_ms"], latest["last_seq"]):
+        raise CursorOutsideHistoryError("cursor is ahead of the channel's newest event")
+    if not retained and position < (latest["last_ms"], latest["last_seq"]):
+        raise CursorOutsideHistoryError("the events after the cursor are gone")
 
 
 def _validate_cursor(channel: str, cursor: str) -> None:

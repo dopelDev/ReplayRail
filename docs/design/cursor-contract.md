@@ -142,6 +142,8 @@ Today's cursors carry neither the channel nor a generation of the history, so a 
 | A history deleted outside ReplayRail: `DEL`, `XTRIM` to zero, `TRUNCATE` | No error. Reading continues as if the channel had never had events. |
 | A history recreated under the same name | Its new positions are read as if they continued the old history. |
 
+Since 0.3.11, `replay()` detects a cursor ahead of the newest event, and one into a deleted or recreated history. It raises `CursorOutsideHistoryError`, and the adapter closes with 4410 `cursor_outside_history`. A cursor from another channel inside this channel's range is still not detected, and neither is a restored history once newer events have passed the cursor; see `docs/design/cursor-scope.md`.
+
 A cursor is not a credential. The `authorize` hook decides access before any cursor is used, and a valid cursor grants no access to a channel.
 
 ## Backends

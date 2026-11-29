@@ -1,5 +1,6 @@
 from .config import ReplayRailConfig
 from .errors import (
+    CursorOutsideHistoryError,
     DuplicateEventConflictError,
     DuplicateEventError,
     InvalidChannelError,
@@ -36,6 +37,7 @@ from .rail import ReplayRail
 
 __all__ = [
     "Closed",
+    "CursorOutsideHistoryError",
     "Delivered",
     "DuplicateEventConflictError",
     "DuplicateEventError",

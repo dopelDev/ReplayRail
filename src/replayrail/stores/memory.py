@@ -5,6 +5,7 @@ import time
 
 from replayrail.cursors import MS_SEQ, CursorCodec
 from replayrail.errors import (
+    CursorOutsideHistoryError,
     DuplicateEventConflictError,
     DuplicateEventError,
     ReplayWindowExpiredError,
@@ -107,7 +108,16 @@ class MemoryEventStore:
         self._ensure_open()
         if after is not None:
             validate_stream_cursor(after, allow_live=True)
-        return self._events_after(channel, after=after, limit=limit)
+        events = self._events_after(channel, after=after, limit=limit)
+        # A position past the newest event, or on a channel without events, is not part
+        # of this history (docs/design/cursor-scope.md, rule 1).
+        if (
+            not events
+            and after not in {None, "0-0", "$"}
+            and stream_id_gt(after, self._latest_id(channel) or "0-0")
+        ):
+            raise CursorOutsideHistoryError("cursor is ahead of the channel's newest event")
+        return events
 
     async def read(
         self,

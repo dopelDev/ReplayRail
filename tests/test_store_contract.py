@@ -18,6 +18,7 @@ from uuid import uuid4
 import pytest
 
 from replayrail.errors import (
+    CursorOutsideHistoryError,
     DuplicateEventConflictError,
     DuplicateEventError,
     InvalidCursorError,
@@ -547,18 +548,43 @@ async def test_a_second_store_on_the_same_storage_continues_from_a_cursor(
     assert await first.latest_cursor("orders") == newer.id
 
 
-# Known limits (docs/design/cursor-contract.md, "What A Cursor Belongs To")
+# Cursors outside the history (docs/design/cursor-scope.md, "Decision 2")
 
 
 @pytest.mark.asyncio
-async def test_a_cursor_ahead_of_the_newest_event_is_not_detected(store: Any) -> None:
-    # Left to RR-CUR-04 (roadmap phase B1): a store cannot tell a cursor ahead of its
-    # history from a valid one. It raises nothing and skips every event up to that
-    # position. A store that detects the case does better than the contract, and phase B1
-    # turns this test around.
+async def test_a_cursor_ahead_of_the_newest_event_is_outside_the_history(store: Any) -> None:
     published = await publish_many(store, 2)
     ahead = f"{parse_stream_id(published[-1].id)[0] + 3_600_000}-0"
 
-    assert await store.replay("orders", after=ahead, limit=10) == []
-    await store.publish(new_event())
+    with pytest.raises(CursorOutsideHistoryError):
+        await store.replay("orders", after=ahead, limit=10)
+    # read() trusts its cursor: the adapter always replays a client's cursor first.
     assert await store.read("orders", after=ahead, block_ms=None, limit=10) == []
+
+
+@pytest.mark.asyncio
+async def test_a_position_on_a_channel_without_events_is_outside_the_history(store: Any) -> None:
+    with pytest.raises(CursorOutsideHistoryError):
+        await store.replay("orders", after="1795904914259-0", limit=10)
+    # The sentinels are never outside the history.
+    assert await store.replay("orders", after="0-0", limit=10) == []
+    assert await store.replay("orders", after=None, limit=10) == []
+    assert await store.replay("orders", after="$", limit=10) == []
+
+
+# Known limits (docs/design/cursor-scope.md, "Limits That Stay")
+
+
+@pytest.mark.asyncio
+async def test_a_cursor_from_another_channel_inside_this_ones_range_is_not_detected(
+    store: Any,
+) -> None:
+    # Native cursors carry no channel, so a position of another channel that falls inside
+    # this channel's range is read as one of its own.
+    await store.publish(new_event("orders"))
+    await asyncio.sleep(0.01)
+    other = await store.publish(new_event("tickets"))
+    await asyncio.sleep(0.01)
+    later = await store.publish(new_event("orders"))
+
+    assert ids(await store.replay("orders", after=other.id, limit=10)) == [later.id]

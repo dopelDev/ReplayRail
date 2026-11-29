@@ -11,6 +11,7 @@ from typing import Any, Protocol
 
 from replayrail.cursors import ChannelCursors
 from replayrail.errors import (
+    CursorOutsideHistoryError,
     InvalidChannelError,
     InvalidCursorError,
     ReplayWindowExpiredError,
@@ -31,8 +32,8 @@ CLOSE_INVALID_REQUEST = 4400
 # Close code for a subscription the authorize hook denied: the client should not retry
 # with the same credentials.
 CLOSE_FORBIDDEN = 4403
-# Close code for a cursor older than retained history: the client should reload its
-# state and reconnect without a cursor.
+# Close code for a cursor older than retained history, or outside the channel's current
+# history: the client should resynchronize.
 CLOSE_REPLAY_WINDOW_EXPIRED = 4410
 # Close code for a subscriber that fell too far behind its channel's shared read loop:
 # the client should reconnect with its last cursor.
@@ -104,11 +105,12 @@ class ReplayRailWebSocket:
         event published once the client sees the connection open is delivered.
 
         Client errors close the connection and return: an invalid channel or cursor closes
-        with 4400, a cursor older than retained history closes with 4410, and a subscriber
-        that falls too far behind its channel's shared read loop closes with 4429. Store
-        failures and other server errors close with 1011 and raise WebSocketDeliveryError,
-        so the server can log them. The connection is accepted before it is closed, so the
-        client always receives the code.
+        with 4400, a cursor older than retained history or outside the channel's current
+        history closes with 4410, and a subscriber that falls too far behind its channel's
+        shared read loop closes with 4429. Store failures and other server errors close
+        with 1011 and raise WebSocketDeliveryError, so the server can log them. The
+        connection is accepted before it is closed, so the client always receives the
+        code.
 
         Control messages are sent when ``control_messages`` is true or, when it is None,
         when the client connects with the query parameter ``control=1``. The client then
@@ -154,6 +156,8 @@ class ReplayRailWebSocket:
             await close(CLOSE_INVALID_REQUEST, "invalid_channel")
         except InvalidCursorError:
             await close(CLOSE_INVALID_REQUEST, "invalid_cursor")
+        except CursorOutsideHistoryError:
+            await close(CLOSE_REPLAY_WINDOW_EXPIRED, "cursor_outside_history")
         except ReplayWindowExpiredError:
             await close(CLOSE_REPLAY_WINDOW_EXPIRED, "replay_window_expired")
         except Exception as exc:

@@ -98,13 +98,13 @@ Every store keeps each channel as an ordered history with cursors, and passes th
 
 - `RedisStreamStore`, with the `redis` extra, keeps each channel in a Redis stream.
   - Retention is `MAXLEN`. Approximate trimming, the default, keeps at least `max_stream_length` events.
-  - The history lasts as long as Redis keeps it. A restart without persistence, a failover to a replica that lagged, or an evicted or deleted key loses or rewinds it, and no cursor shows it.
+  - The history lasts as long as Redis keeps it. A restart without persistence, a failover to a replica that lagged, or an evicted or deleted key loses or rewinds it. A cursor ahead of what is left closes with 4410, but once newer events pass it, nothing shows the loss.
   - Idempotency keys expire after `idempotency_ttl_seconds`.
 - `PostgresEventStore`, with the `postgres` extra, keeps each channel in PostgreSQL tables; see [PostgreSQL](#postgresql).
   - Publishes to one channel run one at a time, so a channel's write rate depends on the commit latency. Different channels publish in parallel.
   - Reads that wait need a pool of at least two connections.
   - Payloads cannot hold the NUL character, and cursor parts go up to 2^63 − 1.
-  - A database restored from a backup rewinds the history, and no cursor shows it.
+  - A database restored from a backup rewinds the history. A cursor ahead of the restored history closes with 4410, but once newer events pass it, nothing shows the loss.
 - `MemoryEventStore` keeps each channel in a list in the process, for tests and local development.
   - The history is lost when the process ends, and is not shared between processes.
   - Idempotency lasts as long as the store, and its memory grows with every distinct `event_id`.
@@ -130,7 +130,7 @@ Replay cursors use Redis Stream ID format:
 
 Both parts are ASCII digits without leading zeros, so `0-0` and `1719367320123-0` are valid and `00-0` is not. Each part has at most 20 digits and must fit the store: at most 2^64 − 1, or 2^63 − 1 with the PostgreSQL store. ReplayRail never produces any other form.
 
-The live-only cursor `$` is accepted for blocking reads and WebSocket startup. If a replay cursor is invalid, ReplayRail raises `InvalidCursorError`. If a store can determine that a valid cursor is older than retained history, ReplayRail raises `ReplayWindowExpiredError`. Over a WebSocket, these errors close the connection with a code instead; see [WebSocket Close Codes](#websocket-close-codes).
+The live-only cursor `$` is accepted for blocking reads and WebSocket startup. If a replay cursor is invalid, ReplayRail raises `InvalidCursorError`. If a store can determine that a valid cursor is older than retained history, ReplayRail raises `ReplayWindowExpiredError`, and for a cursor outside the channel's current history it raises `CursorOutsideHistoryError`, a subclass of it. Over a WebSocket, these errors close the connection with a code instead; see [WebSocket Close Codes](#websocket-close-codes).
 
 For `latest`, and for `last_event_id=$`, the WebSocket integration looks up the newest event ID once with `ReplayRail.latest_cursor()`, before it accepts the connection, and reads after it, so no event published once the client sees the connection open is skipped. Custom stores should implement an async `latest_cursor(channel)` that returns the newest stream ID, or `0-0` for an empty channel. Without it, `latest_cursor()` returns `$`, which a store resolves again on every read, so events published between two reads can be missed. Since 0.3.10, a `ReplayRail` built on a store without it emits a `DeprecationWarning`, and 0.4.0 will require it.
 
@@ -157,7 +157,7 @@ The check is conservative: a cursor that is exactly the last trimmed event also 
 
 A trim that runs during a replay cannot make a batch skip events: the batch comes back complete, or the replay raises `ReplayWindowExpiredError`. The PostgreSQL backend checks retention and reads the batch under one snapshot. The Redis backend reads the batch first and checks retention after it, so a trim between the two can only raise the error. The Redis `read()`, which waits with `XREAD`, checks retention whenever it returns a full batch. That catches every trimmed cursor as long as the channel keeps at least as many events as a read asks for, so `ReplayRailConfig` rejects a `max_stream_length` below `websocket_batch_size` or `default_replay_limit` (the defaults are 10 000, 100 and 100). A process that publishes to the same channel with a configuration of its own must keep that condition too. The WebSocket adapter catches a client up with `replay()` when fanout is on, which is the default, and with `read()` without fanout.
 
-A history deleted outside ReplayRail, for example with `DEL` or `XTRIM` to zero entries in Redis, is not detected: with no event left, a store cannot tell it from a channel that never had events, so a cursor into it raises no error. Step 8 of `ROADMAP.md` (RR-CUR-04) covers resets.
+Since 0.3.11, `replay()` also tells when a cursor is outside the channel's current history, and raises `CursorOutsideHistoryError`. That is a cursor ahead of the newest event, or one into a history deleted outside ReplayRail, for example with `DEL` or `XTRIM` to zero entries in Redis or `TRUNCATE` in PostgreSQL. Over a WebSocket it closes with 4410 `cursor_outside_history`. `read()` trusts its cursor, because the WebSocket adapter always replays a client's cursor first. `docs/design/cursor-scope.md` in the repository lists what cursors still cannot detect.
 
 ## WebSocket Close Codes
 
@@ -167,7 +167,7 @@ A history deleted outside ReplayRail, for example with `DEL` or `XTRIM` to zero 
 |---|---|---|---|
 | `4400` | `invalid_channel`, `invalid_cursor` | The channel name or `last_event_id` is not valid, for example a cursor in another form or beyond the store's range. | Fix the request; retrying it unchanged fails again. |
 | `4403` | `forbidden` | The application's `authorize` hook denied the subscription. | Do not retry with the same credentials. |
-| `4410` | `replay_window_expired` | `last_event_id` is older than retained history, at connection time or while catching up. | Resynchronize: load the current state together with the cursor it reflects, then reconnect with that cursor; see below. |
+| `4410` | `replay_window_expired`, `cursor_outside_history` | `last_event_id` is older than retained history, at connection time or while catching up. Or it is outside the channel's current history: ahead of its newest event, or into a history that was deleted. | Resynchronize: load the current state together with the cursor it reflects, then reconnect with that cursor; see below. |
 | `4429` | `slow_consumer` | The client fell too far behind its channel's shared read loop; see [Shared Reads Per Channel](#shared-reads-per-channel). | Reconnect with the last processed `event.id`. |
 | `1011` | `store_error`, `internal_error` | The store failed, or another server error happened. The cursor is never the cause. | Reconnect with the last processed `event.id`. |
 
@@ -511,7 +511,7 @@ ReplayRail prioritizes correctness and simplicity.
 
 - Shared reads are local to one adapter in one process: with several workers, each one reads every channel that its clients subscribe to.
 - Replay recovery is bounded by stream retention. ReplayRail can signal expired windows only when the backend can determine that a cursor is older than retained history. Over a WebSocket, an expired cursor closes the connection with 4410.
-- Cursors carry neither the channel nor a generation of the history. A cursor from another channel or ahead of the history is not detected, nor is a history restored, deleted or recreated behind ReplayRail's back. Step 8 of `ROADMAP.md` takes these cases up.
+- Cursors carry neither the channel nor a generation of the history. Since 0.3.11, a cursor ahead of the history, or into a deleted one, closes with 4410. Two cases still go unnoticed: a cursor from another channel that falls inside this channel's range, which is taken as one of its own, and a history restored or rewound behind ReplayRail's back, once newer events have passed the client's cursor. See `docs/design/cursor-scope.md` in the repository.
 - `actor` and `metadata` are preserved and delivered as audit context, but ReplayRail does not provide a compliance archive or authorization framework.
 
 Planned work is listed in `ROADMAP.md` in the repository.

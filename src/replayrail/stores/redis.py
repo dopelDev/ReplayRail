@@ -8,6 +8,7 @@ from typing import Any
 
 from replayrail.cursors import MS_SEQ, CursorCodec
 from replayrail.errors import (
+    CursorOutsideHistoryError,
     DuplicateEventConflictError,
     DuplicateEventError,
     ReplayWindowExpiredError,
@@ -20,6 +21,7 @@ from replayrail.events import (
     datetime_from_wire,
     datetime_to_wire,
     event_fingerprint,
+    stream_id_gt,
     stream_id_lt,
     validate_channel,
     validate_stream_cursor,
@@ -194,6 +196,8 @@ class RedisStreamStore:
             ) from exc
         # After the read, never before it: see _raise_if_cursor_trimmed() (RR-CUR-02).
         await self._raise_if_cursor_trimmed(channel, after)
+        if not rows:
+            await self._raise_if_outside_history(channel, after)
         return [self._fields_to_event(stream_id, fields) for stream_id, fields in rows]
 
     async def read(
@@ -256,6 +260,30 @@ class RedisStreamStore:
     async def healthcheck(self) -> bool:
         await self._client.ping()
         return True
+
+    async def _raise_if_outside_history(self, channel: str, after: str | None) -> None:
+        """Raise CursorOutsideHistoryError for a position past the stream's newest entry.
+
+        replay() calls it after an empty batch. A stream without entries, deleted or
+        trimmed to zero, has 0-0 as its newest position (docs/design/cursor-scope.md, rule
+        1). A publish after the batch only makes the newest entry newer, so it can make
+        the cursor look valid, never invalid.
+        """
+        if after is None or after == "0-0":
+            return
+        try:
+            rows = await self._client.xrevrange(self.stream_key(channel), max="+", min="-", count=1)
+        except Exception as exc:
+            raise StoreError(
+                "Redis replay failed",
+                operation="replay",
+                channel=channel,
+                after=after,
+                limit=1,
+            ) from exc
+        newest = _decode(rows[0][0]) if rows else "0-0"
+        if stream_id_gt(after, newest):
+            raise CursorOutsideHistoryError("cursor is ahead of the channel's newest event")
 
     async def _raise_if_cursor_trimmed(
         self,

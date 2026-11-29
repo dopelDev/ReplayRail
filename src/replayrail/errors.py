@@ -48,5 +48,13 @@ class ReplayWindowExpiredError(ReplayRailError):
     """Raised when requested replay data is no longer available."""
 
 
+class CursorOutsideHistoryError(ReplayWindowExpiredError):
+    """Raised when a cursor is not part of the channel's current history.
+
+    The cursor is ahead of the channel's newest event, or the events after it were deleted.
+    As with an expired cursor, the client resynchronizes. See docs/design/cursor-scope.md.
+    """
+
+
 class WebSocketDeliveryError(ReplayRailError):
     """Raised when WebSocket event delivery fails."""

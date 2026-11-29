@@ -13,6 +13,7 @@ from uuid import uuid4
 import pytest
 
 from replayrail.errors import (
+    CursorOutsideHistoryError,
     DuplicateEventConflictError,
     DuplicateEventError,
     ReplayWindowExpiredError,
@@ -381,13 +382,12 @@ async def test_a_trim_between_the_retention_check_and_the_read_drops_nothing(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("deletion", ["xtrim", "del"])
-async def test_a_history_deleted_outside_replayrail_is_not_detected(
+async def test_a_history_deleted_outside_replayrail_is_outside_the_history(
     redis_client: Any,
     deletion: str,
 ) -> None:
-    # A known limit, left to RR-CUR-04 (roadmap phase B1): once every event of a stream is
-    # gone, the store cannot tell a deleted history from a channel that never had events,
-    # so a cursor into it raises no error.
+    # A stream without entries has 0-0 as its newest position, so every position cursor
+    # is ahead of it (docs/design/cursor-scope.md, rule 1).
     store = RedisStreamStore(redis_client, stream_prefix=f"test-rr-{uuid4().hex}")
     first, *_ = [await store.publish(order_created()) for _ in range(3)]
     if deletion == "xtrim":
@@ -395,8 +395,28 @@ async def test_a_history_deleted_outside_replayrail_is_not_detected(
     else:
         await redis_client.delete(store.stream_key("orders"))
 
-    assert await store.replay("orders", after=first.id, limit=10) == []
+    with pytest.raises(CursorOutsideHistoryError):
+        await store.replay("orders", after=first.id, limit=10)
+    # read() trusts its cursor: the adapter always replays a client's cursor first.
     assert await store.read("orders", after=first.id, block_ms=None, limit=10) == []
+
+
+@pytest.mark.asyncio
+async def test_a_recreated_history_rejects_the_old_cursors(redis_client: Any) -> None:
+    store = RedisStreamStore(redis_client, stream_prefix=f"test-rr-{uuid4().hex}")
+    old = await store.publish(order_created())
+    await redis_client.delete(store.stream_key("orders"))
+
+    # While the new history is empty, the old cursor is ahead of it.
+    with pytest.raises(CursorOutsideHistoryError):
+        await store.replay("orders", after=old.id, limit=10)
+    # Once it has events, positions from the clock make the old cursor older than all of
+    # them, so it has expired.
+    await asyncio.sleep(0.01)
+    await store.publish(order_created())
+    with pytest.raises(ReplayWindowExpiredError) as exc_info:
+        await store.replay("orders", after=old.id, limit=10)
+    assert exc_info.type is ReplayWindowExpiredError
 
 
 @pytest.mark.asyncio
