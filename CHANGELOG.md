@@ -2,6 +2,42 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.3.7 - 2026-11-28
+
+### Upgrading
+
+- `PostgresEventStore` has a new index, `<prefix>_event_ids_expires_at`, and
+  `create_tables()` adds it. If you create the tables with your own migrations, apply the
+  new statement that `schema_sql()` returns. For the default prefix it is:
+
+  ```sql
+  CREATE INDEX IF NOT EXISTS replayrail_event_ids_expires_at
+      ON replayrail_event_ids (expires_at) WHERE expires_at IS NOT NULL;
+  ```
+
+### Fixed
+
+- `PostgresEventStore` never deleted the `event_id` rows whose idempotency window had
+  ended, so `replayrail_event_ids` grew forever (RR-IDEM-01 in the cursor review). Now the
+  store's first idempotent publish, and every 100th one after it, deletes up to 1000 of
+  them.
+  - The delete runs after the publish has committed, outside the channel's lock.
+  - A row still in its window, or without expiry, is never deleted.
+  - It adds about 10 µs to the median idempotent publish. Deleting on every publish would
+    have added about 195 µs.
+
+### Added
+
+- Tests for the PostgreSQL cleanup: the batches, the rows still in their window, and an
+  `event_id` that publishes again once its window ends.
+- Tests for the Redis idempotency TTL, with and without expiry.
+
+### Changed
+
+- `docs/idempotency.md` now covers the memory, Redis and PostgreSQL stores: how long
+  deduplication lasts in each, and how that window compares with retention. The README's
+  "Redis idempotency" section is now "Idempotency".
+
 ## 0.3.6 - 2026-11-28
 
 ### Fixed
