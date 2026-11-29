@@ -1,6 +1,6 @@
 # ReplayRail
 
-Durable, replayable and auditable realtime events for Python WebSockets, powered by Redis Streams.
+Durable, replayable and auditable realtime events for Python WebSockets, stored in Redis Streams or PostgreSQL.
 
 ReplayRail is a Python library for building WebSocket systems where realtime events are persisted, assigned cursors, replayable after reconnect, and traceable through audit metadata.
 
@@ -91,6 +91,25 @@ Subscribe:
 ```txt
 ws://localhost:8000/ws/restaurant:123:orders?last_event_id=0-0
 ```
+
+## Stores And Their Limits
+
+Every store keeps each channel as an ordered history with cursors, and passes the same contract tests (`tests/test_store_contract.py`). They differ in where the history lives and in their limits:
+
+- `RedisStreamStore`, with the `redis` extra, keeps each channel in a Redis stream.
+  - Retention is `MAXLEN`. Approximate trimming, the default, keeps at least `max_stream_length` events.
+  - The history lasts as long as Redis keeps it. A restart without persistence, a failover to a replica that lagged, or an evicted or deleted key loses or rewinds it, and no cursor shows it.
+  - Idempotency keys expire after `idempotency_ttl_seconds`.
+- `PostgresEventStore`, with the `postgres` extra, keeps each channel in PostgreSQL tables; see [PostgreSQL](#postgresql).
+  - Publishes to one channel run one at a time, so a channel's write rate depends on the commit latency. Different channels publish in parallel.
+  - Reads that wait need a pool of at least two connections.
+  - Payloads cannot hold the NUL character, and cursor parts go up to 2^63 − 1.
+  - A database restored from a backup rewinds the history, and no cursor shows it.
+- `MemoryEventStore` keeps each channel in a list in the process, for tests and local development.
+  - The history is lost when the process ends, and is not shared between processes.
+  - Idempotency lasts as long as the store, and its memory grows with every distinct `event_id`.
+
+A cursor from one store means nothing to another. After switching stores, clients resynchronize as after a 4410; see [WebSocket Close Codes](#websocket-close-codes). `docs/design/cursor-contract.md` in the repository describes what each store guarantees.
 
 ## `last_event_id`
 
@@ -406,7 +425,7 @@ You can use `redis.asyncio` directly. ReplayRail adds reusable application seman
 - reconnect recovery through `last_event_id`;
 - retention configuration;
 - WebSocket delivery;
-- pluggable stores for tests and future backends.
+- pluggable stores: Redis, PostgreSQL and memory today, with more backends planned.
 
 `redis.asyncio` gives you Redis commands. ReplayRail gives your WebSocket application a durable realtime event contract.
 
@@ -485,6 +504,7 @@ ReplayRail prioritizes correctness and simplicity.
 
 - Shared reads are local to one adapter in one process: with several workers, each one reads every channel that its clients subscribe to.
 - Replay recovery is bounded by stream retention. ReplayRail can signal expired windows only when the backend can determine that a cursor is older than retained history. Over a WebSocket, an expired cursor closes the connection with 4410.
+- Cursors carry neither the channel nor a generation of the history. A cursor from another channel or ahead of the history is not detected, nor is a history restored, deleted or recreated behind ReplayRail's back. Step 8 of `ROADMAP.md` takes these cases up.
 - `actor` and `metadata` are preserved and delivered as audit context, but ReplayRail does not provide a compliance archive or authorization framework.
 
 Planned work is listed in `ROADMAP.md` in the repository.

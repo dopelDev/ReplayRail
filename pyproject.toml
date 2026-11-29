@@ -1,7 +1,7 @@
 [project]
 name = "replayrail"
 version = "0.3.7"
-description = "Durable, replayable and auditable realtime events for Python WebSockets, powered by Redis Streams."
+description = "Durable, replayable and auditable realtime events for Python WebSockets, stored in Redis Streams or PostgreSQL."
 readme = "README.md"
 requires-python = ">=3.14"
 license = { text = "MIT" }
@@ -11,6 +11,7 @@ authors = [
 keywords = [
   "redis",
   "redis-streams",
+  "postgresql",
   "websockets",
   "fastapi",
   "realtime",
