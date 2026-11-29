@@ -2,6 +2,32 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.3.10 - 2026-11-28
+
+### Added
+
+- `replayrail.cursors`, with the `CursorCodec` protocol: `validate(channel, cursor)` and
+  `compare(channel, left, right)`. It also has `MsSeqCodec` and `MS_SEQ`, the
+  `<milliseconds>-<sequence>` codec, and `ChannelCursors`, which handles the `0-0` and `$`
+  sentinels before asking a codec (RR-CUR-05 in the cursor review, phase B2 of the
+  roadmap).
+- Each bundled store has a `cursor_codec`: `MS_SEQ` for the memory and Redis stores, and
+  an `MsSeqCodec` limited to `bigint` for PostgreSQL. A store without one gets `MS_SEQ`.
+- `ReplayRail.cursor_codec` and `ReplayRail.channel_cursors(channel)`.
+
+### Changed
+
+- `ReplayRail.replay()` and `read()` validate cursors with the store's codec, and the
+  WebSocket adapter compares positions with it. That covers the fanout's gap replay and
+  skip filter, the replay flag of `delivered`, and where `replay_complete` goes. So the
+  core no longer parses `<milliseconds>-<sequence>`, and a store can use positions of its
+  own. Today's cursors are unchanged.
+
+### Deprecated
+
+- A `ReplayRail` built on a store without `latest_cursor()` emits a `DeprecationWarning`.
+  ReplayRail 0.4.0 will require the method.
+
 ## 0.3.9 - 2026-11-28
 
 ### Added
