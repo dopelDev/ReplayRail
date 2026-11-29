@@ -16,7 +16,9 @@ from replayrail.events import NewEvent, ReplayEvent
 from replayrail.stores.memory import MemoryEventStore
 
 
-class StoreWithoutHealthcheck:
+class StoreWithoutLatestCursor:
+    """A minimal store written before latest_cursor() existed."""
+
     async def publish(
         self,
         event: NewEvent,
@@ -59,6 +61,12 @@ class StoreWithoutHealthcheck:
 
     async def close(self) -> None:
         return None
+
+
+class StoreWithoutHealthcheck(StoreWithoutLatestCursor):
+    async def latest_cursor(self, channel: str) -> str:
+        del channel
+        return "0-0"
 
 
 @pytest.mark.asyncio
@@ -220,6 +228,10 @@ def test_prepare_event_does_not_call_store() -> None:
         async def close(self) -> None:
             return None
 
+        async def latest_cursor(self, channel: str) -> str:
+            del channel
+            return "0-0"
+
     store = Store()
     rail = ReplayRail(store)
 
@@ -334,9 +346,16 @@ async def test_latest_cursor_uses_the_store() -> None:
 
 @pytest.mark.asyncio
 async def test_latest_cursor_is_live_cursor_for_store_without_latest_cursor() -> None:
-    rail = ReplayRail(StoreWithoutHealthcheck())
+    with pytest.warns(DeprecationWarning, match="latest_cursor"):
+        rail = ReplayRail(StoreWithoutLatestCursor())
 
     assert await rail.latest_cursor("orders") == "$"
+
+
+def test_a_store_without_latest_cursor_is_deprecated() -> None:
+    # ReplayRail 0.4.0 will require latest_cursor() (docs/design/cursor-scope.md).
+    with pytest.warns(DeprecationWarning, match="ReplayRail 0.4.0 will require it"):
+        ReplayRail(StoreWithoutLatestCursor())
 
 
 @pytest.mark.asyncio

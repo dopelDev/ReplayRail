@@ -1,6 +1,6 @@
 # Design: Cursor Scope And Interpretation
 
-Status: approved on 2026-11-28. The maintainer chose the proposal of each of the three decisions below. This is phase B1 of `ROADMAP.md` (step 8), for RR-CUR-04 and RR-CUR-05 of the cursor review (`docs/ReplayRail_cursor_contract_and_backend_recommendations.md`). Phase B2 (0.3.10) and phase B3 (0.3.11) implement it. It builds on `docs/design/cursor-contract.md`.
+Status: approved on 2026-11-28. The maintainer chose the proposal of each of the three decisions below. Phase B2 implemented the codec and the deprecation in 0.3.10. This is phase B1 of `ROADMAP.md` (step 8), for RR-CUR-04 and RR-CUR-05 of the cursor review (`docs/ReplayRail_cursor_contract_and_backend_recommendations.md`). Phase B2 (0.3.10) and phase B3 (0.3.11) implement it. It builds on `docs/design/cursor-contract.md`.
 
 ## Goals
 

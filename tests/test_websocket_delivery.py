@@ -28,7 +28,12 @@ from replayrail import (
     Subscribed,
     Unsubscribed,
 )
-from replayrail.errors import ReplayRailError, StoreError, WebSocketDeliveryError
+from replayrail.errors import (
+    InvalidCursorError,
+    ReplayRailError,
+    StoreError,
+    WebSocketDeliveryError,
+)
 from replayrail.events import NewEvent, ReplayEvent
 from replayrail.integrations.fastapi import ReplayRailWebSocket
 from replayrail.stores.memory import MemoryEventStore
@@ -219,6 +224,12 @@ def make_rail(store: Any, observer: ReplayRailObserver | None = None, **config: 
 # same contract.
 both_modes = pytest.mark.parametrize("fanout", [True, False], ids=["fanout", "alone"])
 
+# Stores without latest_cursor() are deprecated until ReplayRail 0.4.0 requires the method;
+# the tests of their behavior until then ignore that warning.
+LEGACY_STORE = pytest.mark.filterwarnings(
+    "ignore:an event store without latest_cursor:DeprecationWarning"
+)
+
 
 class PublishBeforeRead(ReadHookStore):
     """Publishes events right before the given reads and keeps what it published."""
@@ -347,6 +358,7 @@ async def test_store_failure_during_live_reads_closes_with_1011(fanout: bool) ->
 
 
 @pytest.mark.asyncio
+@LEGACY_STORE
 async def test_store_without_latest_cursor_starts_live_reads_from_dollar() -> None:
     store = WithoutLatestCursor(MemoryEventStore(), reads=1)
     websocket = FakeWebSocket()
@@ -560,6 +572,7 @@ async def test_replay_complete_when_last_event_id_is_already_the_newest() -> Non
 
 
 @pytest.mark.asyncio
+@LEGACY_STORE
 async def test_replay_complete_cursor_is_null_on_a_live_start_without_latest_cursor() -> None:
     websocket = with_control(FakeWebSocket())
     store = WithoutLatestCursor(MemoryEventStore(), reads=1)
@@ -876,6 +889,7 @@ async def test_delivered_marks_the_backlog_as_replay_and_newer_events_as_live(
 
 
 @pytest.mark.asyncio
+@LEGACY_STORE
 async def test_without_latest_cursor_only_the_initial_replay_counts_as_replay() -> None:
     observer = WebSocketObserver()
     inner = MemoryEventStore()
@@ -1097,6 +1111,7 @@ def event_lines(events: list[ReplayEvent]) -> list[str]:
     return [f"event:{event.id}" for event in events]
 
 
+@LEGACY_STORE
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("fanout", "latest_cursor", "reads_at_once"),
@@ -1440,3 +1455,119 @@ async def test_replay_complete_when_the_target_never_arrives(fanout: bool) -> No
 def test_fanout_queue_size_must_be_greater_than_zero() -> None:
     with pytest.raises(ReplayRailError):
         ReplayRailConfig(websocket_fanout_queue_size=0)
+
+
+# A store with positions of its own (docs/design/cursor-scope.md)
+
+
+class IntegerCodec:
+    """Positions that are plain integers, such as "9" and "10"."""
+
+    def validate(self, channel: str, cursor: str) -> None:
+        del channel
+        if not (cursor.isascii() and cursor.isdigit()) or cursor != str(int(cursor)):
+            raise InvalidCursorError("cursor must be a plain integer")
+
+    def compare(self, channel: str, left: str, right: str) -> int:
+        del channel
+        return (int(left) > int(right)) - (int(left) < int(right))
+
+
+class IntegerStore:
+    """Numbers its events 1, 2, 3... A core that parsed <milliseconds>-<sequence> would
+    reject these cursors, and one that compared them as text would put "10" before "9"."""
+
+    cursor_codec = IntegerCodec()
+
+    def __init__(self) -> None:
+        self.events: list[ReplayEvent] = []
+        self.published = asyncio.Condition()
+
+    async def publish(
+        self,
+        event: NewEvent,
+        *,
+        maxlen: int | None = None,
+        approximate: bool = True,
+    ) -> ReplayEvent:
+        del maxlen, approximate
+        stored = ReplayEvent(
+            id=str(len(self.events) + 1),
+            channel=event.channel,
+            type=event.type,
+            payload=event.payload,
+            actor=event.actor,
+            metadata=event.metadata,
+            created_at=event.created_at,
+            event_id=event.event_id,
+        )
+        self.events.append(stored)
+        async with self.published:
+            self.published.notify_all()
+        return stored
+
+    def _after(self, after: str | None, limit: int) -> list[ReplayEvent]:
+        start = 0 if after in (None, "0-0") else int(after)
+        return [event for event in self.events if int(event.id) > start][:limit]
+
+    async def replay(self, channel: str, *, after: str | None, limit: int) -> list[ReplayEvent]:
+        del channel
+        return [] if after == "$" else self._after(after, limit)
+
+    async def read(
+        self,
+        channel: str,
+        *,
+        after: str,
+        block_ms: int | None,
+        limit: int,
+    ) -> list[ReplayEvent]:
+        del channel
+        events = self._after(after, limit)
+        if events or block_ms is None:
+            return events
+        async with self.published:
+            try:
+                await asyncio.wait_for(self.published.wait(), timeout=block_ms / 1000 or None)
+            except TimeoutError:
+                return []
+        return self._after(after, limit)
+
+    async def latest_cursor(self, channel: str) -> str:
+        del channel
+        return self.events[-1].id if self.events else "0-0"
+
+    async def close(self) -> None:
+        return None
+
+
+@pytest.mark.asyncio
+@both_modes
+async def test_a_store_with_integer_positions_works_through_the_adapter(fanout: bool) -> None:
+    store = IntegerStore()
+    for _ in range(9):
+        await store.publish(order_created())
+    observer = WebSocketObserver()
+    rail = make_rail(store, observer=observer, default_replay_limit=2, websocket_batch_size=2)
+    adapter = ReplayRailWebSocket(rail, fanout=fanout)
+    websocket = with_control(ScriptedReceiveWebSocket())
+
+    subscription = asyncio.create_task(
+        adapter.subscribe(websocket, channel="orders", last_event_id="7")
+    )
+    await wait_until(lambda: len(websocket.sent) == 3, "the backlog and replay_complete")
+    # Live events past "9", where positions compared as text would come out wrong.
+    for _ in range(2):
+        await store.publish(order_created())
+    await wait_until(lambda: len(websocket.sent) == 5, "the live events")
+    await disconnect(websocket)
+    await asyncio.wait_for(subscription, timeout=1)
+
+    assert summary(websocket) == [
+        "event:8",
+        "event:9",
+        "replay_complete:9",
+        "event:10",
+        "event:11",
+    ]
+    assert observer.replay_flags() == [True, True, False, False]

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import inspect
+import warnings
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
 from .config import ReplayRailConfig
+from .cursors import ChannelCursors, CursorCodec, codec_of
 from .errors import InvalidCursorError, ReplayRailError, StoreError
 from .events import (
     JsonMapping,
@@ -15,7 +17,6 @@ from .events import (
     validate_channel,
     validate_event_id,
     validate_event_type,
-    validate_stream_cursor,
 )
 from .observer import Failed, Published, Replayed, ReplayRailObserver, notify
 from .serializers import JsonSerializer
@@ -33,7 +34,28 @@ class ReplayRail:
         self.store = store
         self.config = config or ReplayRailConfig()
         self.observer = observer
+        self._cursor_codec = codec_of(store)
+        if getattr(store, "latest_cursor", None) is None:
+            warnings.warn(
+                "an event store without latest_cursor() is deprecated, and ReplayRail 0.4.0 "
+                "will require it: without it, live reads resolve '$' again on every read "
+                "and can miss events",
+                DeprecationWarning,
+                stacklevel=2,
+            )
         self._apply_config_to_compatible_store()
+
+    @property
+    def cursor_codec(self) -> CursorCodec:
+        """The store's cursor codec, or MS_SEQ if the store has none.
+
+        See docs/design/cursor-scope.md.
+        """
+        return self._cursor_codec
+
+    def channel_cursors(self, channel: str) -> ChannelCursors:
+        """Check and compare the cursors of ``channel`` with the store's codec."""
+        return ChannelCursors(self._cursor_codec, channel)
 
     async def publish(
         self,
@@ -114,7 +136,7 @@ class ReplayRail:
     ) -> list[ReplayEvent]:
         validate_channel(channel)
         if after is not None:
-            validate_stream_cursor(after, allow_live=True)
+            self.channel_cursors(channel).validate(after, allow_live=True)
         resolved_limit = self._resolve_limit(limit)
         try:
             events = await self.store.replay(channel, after=after, limit=resolved_limit)
@@ -139,7 +161,7 @@ class ReplayRail:
         event arrives, and a positive value waits at most that many milliseconds.
         """
         validate_channel(channel)
-        validate_stream_cursor(after, allow_live=True)
+        self.channel_cursors(channel).validate(after, allow_live=True)
         resolved_limit = self._resolve_limit(limit)
         resolved_block_ms = self.config.websocket_read_block_ms if block_ms is None else block_ms
         try:

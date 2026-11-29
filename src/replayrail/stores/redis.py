@@ -6,6 +6,7 @@ from collections.abc import Mapping as MappingABC
 from datetime import datetime
 from typing import Any
 
+from replayrail.cursors import MS_SEQ, CursorCodec
 from replayrail.errors import (
     DuplicateEventConflictError,
     DuplicateEventError,
@@ -52,6 +53,9 @@ return {"created", value}
 
 
 class RedisStreamStore:
+    # Positions written <milliseconds>-<sequence>; see docs/design/cursor-scope.md.
+    cursor_codec: CursorCodec = MS_SEQ
+
     def __init__(
         self,
         client: Any,

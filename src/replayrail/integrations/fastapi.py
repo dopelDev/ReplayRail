@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
+from replayrail.cursors import ChannelCursors
 from replayrail.errors import (
     InvalidChannelError,
     InvalidCursorError,
@@ -19,8 +20,6 @@ from replayrail.errors import (
 from replayrail.events import (
     ReplayEvent,
     replay_event_to_dict,
-    stream_id_gt,
-    stream_id_lt,
     validate_channel,
 )
 from replayrail.observer import Closed, Delivered, Subscribed, Unsubscribed, notify
@@ -185,6 +184,7 @@ class ReplayRailWebSocket:
         denied client never causes a store lookup.
         """
         validate_channel(channel)
+        cursors = self._rail.channel_cursors(channel)
         authorize = self._authorize
         if authorize is not None and not await _authorized(authorize, websocket, channel):
             raise _ForbiddenError
@@ -194,7 +194,7 @@ class ReplayRailWebSocket:
             # Redis documents "$" for the first XREAD only, so resolve it once to a
             # concrete ID that every later read continues from.
             live_cursor = await self._rail.latest_cursor(channel)
-            return _Start(channel, last_event_id, live_cursor, control_messages, target=None)
+            return _Start(channel, last_event_id, live_cursor, control_messages, None, cursors)
 
         target = None
         if control_messages or self._rail.observer is not None:
@@ -202,7 +202,7 @@ class ReplayRailWebSocket:
             # for replay_complete and for the replay flag of delivered observations.
             newest = await self._rail.latest_cursor(channel)
             target = None if newest == "$" else newest
-        return _Start(channel, last_event_id, None, control_messages, target)
+        return _Start(channel, last_event_id, None, control_messages, target, cursors)
 
     async def _deliver_until_disconnect(self, websocket: WebSocketLike, start: _Start) -> None:
         receive = getattr(websocket, "receive", None)
@@ -230,10 +230,12 @@ class ReplayRailWebSocket:
             cursor = start.live_cursor
             if start.control_messages:
                 # A live start has no history to catch up with.
-                await _ReplayCompletion(None).send(websocket, None if cursor == "$" else cursor)
+                await _ReplayCompletion(None, start.cursors).send(
+                    websocket, None if cursor == "$" else cursor
+                )
         else:
             if start.control_messages:
-                completion = _ReplayCompletion(start.target)
+                completion = _ReplayCompletion(start.target, start.cursors)
             cursor, caught_up = await self._send_initial_events(websocket, start, completion)
             if completion is not None and completion.target is None:
                 # Without a target, the end of the initial replay is the best estimate.
@@ -308,7 +310,7 @@ class ReplayRailWebSocket:
 
         loop, subscriber, position = await self._join(start.channel)
         try:
-            while stream_id_lt(cursor, position):
+            while start.cursors.lt(cursor, position):
                 events = await self._rail.replay(start.channel, after=cursor, limit=batch_size)
                 if not events:
                     break
@@ -324,7 +326,7 @@ class ReplayRailWebSocket:
             while True:
                 queued = await subscriber.next_batch()
                 # Skip the events that the replays above already sent.
-                events = [event for event in queued if stream_id_gt(event.id, cursor)]
+                events = [event for event in queued if start.cursors.gt(event.id, cursor)]
                 cursor = await self._send_events(
                     websocket,
                     start,
@@ -432,6 +434,8 @@ class _Start:
     # For a replay start with control messages or an observer: the newest event ID when
     # the subscription started, or None when the store cannot tell.
     target: str | None
+    # Compares the channel's positions with the store's cursor codec.
+    cursors: ChannelCursors
 
     def is_replay(self, event_id: str, *, initial: bool) -> bool:
         """Whether an event belongs to the history the client missed while away."""
@@ -440,23 +444,26 @@ class _Start:
         if self.target is None:
             # Without a target, the initial replay is the best estimate of the history.
             return initial
-        return not stream_id_gt(event_id, self.target)
+        return not self.cursors.gt(event_id, self.target)
 
 
 class _ReplayCompletion:
     """Send replay_complete once, where docs/design/websocket-protocol.md places it."""
 
-    def __init__(self, target: str | None) -> None:
+    def __init__(self, target: str | None, cursors: ChannelCursors) -> None:
         self.target = target
+        self.cursors = cursors
         self.sent = False
 
     def due_before(self, event_id: str) -> bool:
         """True if ``event_id`` is the first event published after the subscription began."""
-        return not self.sent and self.target is not None and stream_id_gt(event_id, self.target)
+        return not self.sent and self.target is not None and self.cursors.gt(event_id, self.target)
 
     def reached(self, cursor: str) -> bool:
         """True if the client has received every event up to the target."""
-        return not self.sent and self.target is not None and not stream_id_lt(cursor, self.target)
+        return (
+            not self.sent and self.target is not None and not self.cursors.lt(cursor, self.target)
+        )
 
     async def send(self, websocket: WebSocketLike, cursor: str | None) -> None:
         if self.sent:

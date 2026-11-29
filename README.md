@@ -132,13 +132,20 @@ Both parts are ASCII digits without leading zeros, so `0-0` and `1719367320123-0
 
 The live-only cursor `$` is accepted for blocking reads and WebSocket startup. If a replay cursor is invalid, ReplayRail raises `InvalidCursorError`. If a store can determine that a valid cursor is older than retained history, ReplayRail raises `ReplayWindowExpiredError`. Over a WebSocket, these errors close the connection with a code instead; see [WebSocket Close Codes](#websocket-close-codes).
 
-For `latest`, and for `last_event_id=$`, the WebSocket integration looks up the newest event ID once with `ReplayRail.latest_cursor()`, before it accepts the connection, and reads after it, so no event published once the client sees the connection open is skipped. Custom stores should implement an async `latest_cursor(channel)` that returns the newest stream ID, or `0-0` for an empty channel. Without it, `latest_cursor()` returns `$`, which a store resolves again on every read, so events published between two reads can be missed.
+For `latest`, and for `last_event_id=$`, the WebSocket integration looks up the newest event ID once with `ReplayRail.latest_cursor()`, before it accepts the connection, and reads after it, so no event published once the client sees the connection open is skipped. Custom stores should implement an async `latest_cursor(channel)` that returns the newest stream ID, or `0-0` for an empty channel. Without it, `latest_cursor()` returns `$`, which a store resolves again on every read, so events published between two reads can be missed. Since 0.3.10, a `ReplayRail` built on a store without it emits a `DeprecationWarning`, and 0.4.0 will require it.
 
 Each live WebSocket read waits up to `ReplayRailConfig.websocket_read_block_ms` for new events (5000 by default); `0` waits until an event arrives. Custom stores should give the `block_ms` argument of `read()` the meaning Redis `XREAD` gives it: `None` returns at once, `0` waits until an event arrives, and a positive value waits at most that many milliseconds.
 
 The repository's `tests/test_store_contract.py` checks the behaviors that every store shares against the memory, Redis and PostgreSQL stores. To check a custom store, add a factory for it to the suite's `new_store` fixture.
 
 `docs/design/cursor-contract.md` in the repository describes the whole cursor contract: what it guarantees, its known limits, and how each store keeps it.
+
+ReplayRail never parses a cursor itself: it asks the store's `cursor_codec`, so a custom store can use positions of its own. A store without `cursor_codec` gets `replayrail.cursors.MS_SEQ`, the `<milliseconds>-<sequence>` codec of the bundled stores. A codec implements `replayrail.cursors.CursorCodec`:
+
+- `validate(channel, cursor)` raises `InvalidCursorError` for a cursor that the store cannot use;
+- `compare(channel, left, right)` orders two positions of one channel.
+
+`0-0` and `$` stay the protocol's sentinels for every store, and never reach the codec. See `docs/design/cursor-scope.md` in the repository.
 
 ## Retention
 

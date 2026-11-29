@@ -8,10 +8,10 @@ from collections.abc import Mapping
 from contextlib import suppress
 from typing import Any
 
+from replayrail.cursors import ChannelCursors, CursorCodec, MsSeqCodec
 from replayrail.errors import (
     DuplicateEventConflictError,
     DuplicateEventError,
-    InvalidCursorError,
     ReplayRailError,
     ReplayWindowExpiredError,
     StoreError,
@@ -21,15 +21,14 @@ from replayrail.events import (
     ReplayEvent,
     event_fingerprint,
     parse_stream_id,
-    validate_stream_cursor,
 )
 from replayrail.serializers import JsonSerializer
 
 _TABLE_PREFIX_RE = re.compile(r"[a-z_][a-z0-9_]{0,39}")
 # In the default configuration, a NOTIFY payload must be shorter than 8000 bytes.
 _MAX_NOTIFY_PAYLOAD_BYTES = 7999
-# Both parts of a position are stored in bigint columns.
-_MAX_BIGINT = 2**63 - 1
+# Both parts of a position are stored in bigint columns, so each is at most 2**63 - 1.
+_CURSOR_CODEC = MsSeqCodec(max_part=2**63 - 1)
 
 # The SQL below names its tables {events}, {channels} and {event_ids}. The store fills
 # them in from table_prefix, which is checked to be a plain identifier, because table
@@ -142,6 +141,9 @@ _LATEST = "SELECT last_ms, last_seq FROM {channels} WHERE channel = $1"
 
 
 class PostgresEventStore:
+    # Positions written <milliseconds>-<sequence>; see docs/design/cursor-scope.md.
+    cursor_codec: CursorCodec = _CURSOR_CODEC
+
     """Keep each channel as an ordered log in PostgreSQL tables.
 
     ``pool`` is an ``asyncpg.Pool`` that belongs to the application: ``close()`` leaves it
@@ -305,7 +307,7 @@ class PostgresEventStore:
     ) -> list[ReplayEvent]:
         self._ensure_open()
         if after is not None:
-            _validate_cursor(after)
+            _validate_cursor(channel, after)
         if after == "$":
             return []
         return await self._events_after(channel, after, limit, operation="replay")
@@ -325,7 +327,7 @@ class PostgresEventStore:
         milliseconds. Closing the store ends a waiting read with StoreError.
         """
         self._ensure_open()
-        _validate_cursor(after)
+        _validate_cursor(channel, after)
         cursor = await self.latest_cursor(channel) if after == "$" else after
         if block_ms is None:
             return await self._events_after(channel, cursor, limit, operation="read")
@@ -527,11 +529,9 @@ def _render(template: str, names: Mapping[str, str]) -> str:
     return template
 
 
-def _validate_cursor(cursor: str) -> None:
+def _validate_cursor(channel: str, cursor: str) -> None:
     """Check a cursor as every store does, and also that the bigint columns can hold it."""
-    validate_stream_cursor(cursor, allow_live=True)
-    if cursor != "$" and max(parse_stream_id(cursor)) > _MAX_BIGINT:
-        raise InvalidCursorError("stream cursor parts must be at most 2**63 - 1 in PostgreSQL")
+    ChannelCursors(_CURSOR_CODEC, channel).validate(cursor, allow_live=True)
 
 
 def _excess(length: int, maxlen: int | None, *, approximate: bool) -> int:

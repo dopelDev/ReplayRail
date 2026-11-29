@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import time
 
+from replayrail.cursors import MS_SEQ, CursorCodec
 from replayrail.errors import (
     DuplicateEventConflictError,
     DuplicateEventError,
@@ -20,6 +21,9 @@ from replayrail.events import (
 
 
 class MemoryEventStore:
+    # Positions written <milliseconds>-<sequence>; see docs/design/cursor-scope.md.
+    cursor_codec: CursorCodec = MS_SEQ
+
     def __init__(
         self,
         *,
