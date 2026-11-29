@@ -94,7 +94,7 @@ ws://localhost:8000/ws/restaurant:123:orders?last_event_id=0-0
 
 ## `last_event_id`
 
-Every event has a stream cursor in `event.id`. A client should store the latest cursor it has processed. When it reconnects, it can pass that cursor as `?last_event_id=<id>`, and ReplayRail replays events after that ID.
+Every event has a stream cursor in `event.id`. A client should store the cursor of the last event it has applied, not of the last one it received. When it reconnects, it can pass that cursor as `?last_event_id=<id>`, and ReplayRail replays events after that ID. Treat the cursor as an opaque string: send it back exactly as received, URL-encoded, without parsing it or turning it into a number. After a reconnect, an event the client received but did not record as applied arrives again; drop it by its `event_id`.
 
 Every event also has a logical `event_id`. Use `event_id` for tracing, deduplication, retries, external outbox integration, and client-side duplicate handling. Do not use `event_id` as the replay cursor.
 
@@ -109,6 +109,8 @@ Replay cursors use Redis Stream ID format:
 <milliseconds>-<sequence>
 ```
 
+Both parts are ASCII digits without leading zeros, so `0-0` and `1719367320123-0` are valid and `00-0` is not. Each part has at most 20 digits and must fit the store: at most 2^64 − 1, or 2^63 − 1 with the PostgreSQL store. ReplayRail never produces any other form.
+
 The live-only cursor `$` is accepted for blocking reads and WebSocket startup. If a replay cursor is invalid, ReplayRail raises `InvalidCursorError`. If a store can determine that a valid cursor is older than retained history, ReplayRail raises `ReplayWindowExpiredError`. Over a WebSocket, these errors close the connection with a code instead; see [WebSocket Close Codes](#websocket-close-codes).
 
 For `latest`, and for `last_event_id=$`, the WebSocket integration looks up the newest event ID once with `ReplayRail.latest_cursor()`, before it accepts the connection, and reads after it, so no event published once the client sees the connection open is skipped. Custom stores should implement an async `latest_cursor(channel)` that returns the newest stream ID, or `0-0` for an empty channel. Without it, `latest_cursor()` returns `$`, which a store resolves again on every read, so events published between two reads can be missed.
@@ -116,6 +118,8 @@ For `latest`, and for `last_event_id=$`, the WebSocket integration looks up the 
 Each live WebSocket read waits up to `ReplayRailConfig.websocket_read_block_ms` for new events (5000 by default); `0` waits until an event arrives. Custom stores should give the `block_ms` argument of `read()` the meaning Redis `XREAD` gives it: `None` returns at once, `0` waits until an event arrives, and a positive value waits at most that many milliseconds.
 
 The repository's `tests/test_store_contract.py` checks the behaviors that every store shares against the memory, Redis and PostgreSQL stores. To check a custom store, add a factory for it to the suite's `new_store` fixture.
+
+`docs/design/cursor-contract.md` in the repository describes the whole cursor contract: what it guarantees, its known limits, and how each store keeps it.
 
 ## Retention
 
@@ -125,7 +129,7 @@ Clients should treat `last_event_id` as a recovery cursor within the configured 
 
 The check is conservative: a cursor that is exactly the last trimmed event also counts as expired, even though no later event was lost, because the retained history alone cannot tell the two cases apart.
 
-A trim that runs during a replay cannot make a batch skip events: the batch comes back complete, or the replay raises `ReplayWindowExpiredError`. The PostgreSQL backend checks retention and reads the batch under one snapshot. The Redis backend reads the batch first and checks retention after it, so a trim between the two can only raise the error. The Redis `read()`, which waits with `XREAD`, checks retention whenever it returns a full batch. That catches every trimmed cursor as long as `max_stream_length` is at least `websocket_batch_size`, which holds for the defaults (10 000 and 100). The WebSocket adapter catches a client up with `replay()` when fanout is on, which is the default, and with `read()` without fanout.
+A trim that runs during a replay cannot make a batch skip events: the batch comes back complete, or the replay raises `ReplayWindowExpiredError`. The PostgreSQL backend checks retention and reads the batch under one snapshot. The Redis backend reads the batch first and checks retention after it, so a trim between the two can only raise the error. The Redis `read()`, which waits with `XREAD`, checks retention whenever it returns a full batch. That catches every trimmed cursor as long as the channel keeps at least as many events as a read asks for, so `ReplayRailConfig` rejects a `max_stream_length` below `websocket_batch_size` or `default_replay_limit` (the defaults are 10 000, 100 and 100). A process that publishes to the same channel with a configuration of its own must keep that condition too. The WebSocket adapter catches a client up with `replay()` when fanout is on, which is the default, and with `read()` without fanout.
 
 A history deleted outside ReplayRail, for example with `DEL` or `XTRIM` to zero entries in Redis, is not detected: with no event left, a store cannot tell it from a channel that never had events, so a cursor into it raises no error. Step 8 of `ROADMAP.md` (RR-CUR-04) covers resets.
 
@@ -135,11 +139,11 @@ A history deleted outside ReplayRail, for example with `DEL` or `XTRIM` to zero 
 
 | Code | Reason | Cause | What the client should do |
 |---|---|---|---|
-| `4400` | `invalid_channel`, `invalid_cursor` | The channel name or `last_event_id` is not valid. | Fix the request; retrying it unchanged fails again. |
+| `4400` | `invalid_channel`, `invalid_cursor` | The channel name or `last_event_id` is not valid, for example a cursor in another form or beyond the store's range. | Fix the request; retrying it unchanged fails again. |
 | `4403` | `forbidden` | The application's `authorize` hook denied the subscription. | Do not retry with the same credentials. |
-| `4410` | `replay_window_expired` | `last_event_id` is older than retained history, at connection time or while catching up. | Reload the current state from your API, then reconnect without `last_event_id`. |
+| `4410` | `replay_window_expired` | `last_event_id` is older than retained history, at connection time or while catching up. | Resynchronize: load the current state together with the cursor it reflects, then reconnect with that cursor; see below. |
 | `4429` | `slow_consumer` | The client fell too far behind its channel's shared read loop; see [Shared Reads Per Channel](#shared-reads-per-channel). | Reconnect with the last processed `event.id`. |
-| `1011` | `store_error`, `internal_error` | The store failed, or another server error happened. | Reconnect with the last processed `event.id`. |
+| `1011` | `store_error`, `internal_error` | The store failed, or another server error happened. The cursor is never the cause. | Reconnect with the last processed `event.id`. |
 
 With 4400, 4403, 4410 and 4429, `subscribe()` returns normally. With 1011 it also raises `WebSocketDeliveryError`, so the server logs the failure. The codes are available as `CLOSE_INVALID_REQUEST`, `CLOSE_FORBIDDEN`, `CLOSE_REPLAY_WINDOW_EXPIRED`, `CLOSE_SLOW_CONSUMER` and `CLOSE_INTERNAL_ERROR` in `replayrail.integrations.fastapi`.
 
@@ -149,12 +153,12 @@ A browser client can react to them like this:
 let lastEventId = localStorage.getItem("lastEventId");
 
 function connect() {
-  const query = lastEventId ? `?last_event_id=${lastEventId}` : "";
+  const query = lastEventId ? `?last_event_id=${encodeURIComponent(lastEventId)}` : "";
   const socket = new WebSocket(`ws://localhost:8000/ws/restaurant:123:orders${query}`);
 
   socket.onmessage = (message) => {
     const event = JSON.parse(message.data);
-    // Handle the event, then remember its cursor.
+    // Apply the event, then remember its cursor.
     lastEventId = event.id;
     localStorage.setItem("lastEventId", lastEventId);
   };
@@ -164,16 +168,28 @@ function connect() {
       return; // Invalid or forbidden: fix the request or the credentials instead of retrying.
     }
     if (close.code === 4410) {
-      // Cursor too old: reload the current state from your API, then start live.
-      lastEventId = null;
-      localStorage.removeItem("lastEventId");
+      // Cursor too old: reload the state with the cursor it reflects, then resume from it.
+      resynchronize().then(connect, () => setTimeout(connect, 1000));
+      return;
     }
     setTimeout(connect, 1000); // 1011, 4429 or a dropped connection: retry with the cursor.
   };
 }
 
+async function resynchronize() {
+  // Your API returns its state with the id of the last event that state includes, or
+  // null if it includes none yet.
+  const response = await fetch("/api/restaurants/123/orders");
+  const { orders, lastEventId: applied } = await response.json();
+  showOrders(orders);
+  lastEventId = applied ?? "0-0";
+  localStorage.setItem("lastEventId", lastEventId);
+}
+
 connect();
 ```
+
+After a 4410, the client needs a new state together with the cursor that matches it. Reloading the state and then reconnecting without a cursor is not enough: events published between the two steps are lost or applied twice. The example lets the API return the id of the last event its state includes, for example from a read model that stores the `id` of each event it applies. If the API cannot do that, reverse the order. Connect first with `last_event_id=$`, a live start. Once the connection is open, load the state and keep the events that arrive meanwhile. Then apply only the kept events that the state does not include yet, recognized by entity version or by `event_id`.
 
 `subscribe()` also watches the WebSocket's `receive()` for the client's disconnect and stops reading as soon as it arrives, so a client that leaves an idle channel does not leave a read loop behind. Messages from the client are ignored. A custom WebSocket object without `receive()` is only noticed when a send fails.
 
@@ -283,7 +299,7 @@ await store.create_tables()
 rail = ReplayRail(store)
 ```
 
-- The pool belongs to your application: `rail.close()` releases the store's own connection and leaves the pool open. While it waits for events, the store keeps one connection listening for `NOTIFY`, so the pool needs at least two.
+- The pool belongs to your application: `rail.close()` releases the store's own connection and leaves the pool open. While it waits for events, the store keeps one connection listening for `NOTIFY`, so the pool needs at least two. With a pool of one connection, a read that waits raises `StoreError` instead of waiting forever.
 - `create_tables()` creates `replayrail_events`, `replayrail_channels` and `replayrail_event_ids` if they do not exist. To create them in your own migrations instead, apply the SQL that `store.schema_sql()` returns. `table_prefix` changes the names.
 - Publishes to one channel run one at a time, so event IDs follow commit order without gaps. Different channels publish in parallel.
 - Publishing is still a write separate from your own data, so critical workflows still need an outbox, as with Redis; see [Reliable publishing and databases](#reliable-publishing-and-databases).

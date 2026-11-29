@@ -584,6 +584,47 @@ async def test_closing_precedes_a_4400_close() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "cursor",
+    ["١٢٣-٠", "00-0", "9" * 5000 + "-0", f"{2**64}-0"],
+    ids=["non-ASCII digits", "a padded sentinel", "5000 digits", "2**64"],
+)
+async def test_cursors_outside_the_valid_form_close_with_4400(cursor: str) -> None:
+    inner = MemoryEventStore()
+    for _ in range(3):
+        await inner.publish(order_created(), maxlen=2)
+    websocket = FakeWebSocket()
+
+    # A cursor that the store took as valid would go on to wait for live events.
+    await asyncio.wait_for(
+        ReplayRailWebSocket(make_rail(inner)).subscribe(
+            websocket, channel="orders", last_event_id=cursor
+        ),
+        timeout=5,
+    )
+
+    assert websocket.closed == [(4400, "invalid_cursor")]
+
+
+@pytest.mark.asyncio
+async def test_reconnecting_with_an_earlier_cursor_delivers_the_later_events_again() -> None:
+    inner = MemoryEventStore()
+    first, *later = [await inner.publish(order_created()) for _ in range(3)]
+    sessions = []
+    # The client received every event but recorded only the first as applied, so it
+    # reconnects with that cursor, twice.
+    for _ in range(2):
+        websocket = FakeWebSocket()
+        store = ReadHookStore(inner, reads=0)
+        await ReplayRailWebSocket(make_rail(store)).subscribe(
+            websocket, channel="orders", last_event_id=first.id
+        )
+        sessions.append(summary(websocket))
+
+    assert sessions == [event_lines(later), event_lines(later)]
+
+
+@pytest.mark.asyncio
 async def test_closing_precedes_a_4410_close_without_replay_complete() -> None:
     inner = MemoryEventStore()
     first = await inner.publish(order_created(), maxlen=2)

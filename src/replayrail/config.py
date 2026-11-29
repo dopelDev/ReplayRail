@@ -35,3 +35,13 @@ class ReplayRailConfig:
             raise ReplayRailError("default_start_position must be 'latest' or 'earliest'")
         if self.websocket_fanout_queue_size <= 0:
             raise ReplayRailError("websocket_fanout_queue_size must be greater than zero")
+        # The Redis store's read() checks retention only when a batch comes back full, so a
+        # channel must keep at least as many events as a read asks for. See "Retention And
+        # Expiry" in docs/design/cursor-contract.md.
+        if self.max_stream_length is not None and self.max_stream_length < max(
+            self.websocket_batch_size, self.default_replay_limit
+        ):
+            raise ReplayRailError(
+                "max_stream_length must be at least websocket_batch_size and "
+                "default_replay_limit when set"
+            )

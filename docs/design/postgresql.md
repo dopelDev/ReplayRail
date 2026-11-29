@@ -53,7 +53,7 @@ Idempotency follows the memory and Redis stores. A duplicate `event_id` with the
 
 `read()` gives `block_ms` the meaning documented in `EventStore.read()`: `None` returns at once, `0` waits until an event arrives, and a positive value waits at most that many milliseconds.
 
-- The store keeps one connection from the pool listening to a single notification channel, `{prefix}_events`. It opens that connection on the first read that waits, so the pool needs at least two connections.
+- The store keeps one connection from the pool listening to a single notification channel, `{prefix}_events`. It opens that connection on the first read that waits, so the pool needs at least two connections. Since 0.3.6, a read that waits on a pool of fewer than two connections raises `StoreError` instead of waiting forever.
 - PostgreSQL delivers a notification only when its transaction commits, and in commit order [1]. A notification only wakes the reads waiting on its channel, which then query after their cursor. A lost notification can delay an event until the wait times out, but never lose it.
 - A read registers to be woken before it queries, so an event committed between the query and the wait still wakes it.
 - If the listening connection fails, the store opens a new one and wakes every waiting read, so that reads waiting without a timeout query again.

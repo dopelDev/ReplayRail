@@ -4,6 +4,7 @@ import pytest
 
 from replayrail.errors import (
     InvalidChannelError,
+    InvalidCursorError,
     InvalidEventIdError,
     InvalidEventTypeError,
     SerializationError,
@@ -16,6 +17,7 @@ from replayrail.events import (
     generate_event_id,
     new_event_from_dict,
     new_event_to_dict,
+    parse_stream_id,
     replay_event_from_dict,
     replay_event_to_dict,
     utc_now,
@@ -183,3 +185,43 @@ def test_event_from_dict_rejects_invalid_created_at() -> None:
 
     with pytest.raises(SerializationError):
         new_event_from_dict(data)
+
+
+# Cursors: the valid form of docs/design/cursor-contract.md
+
+
+@pytest.mark.parametrize(
+    ("cursor", "parsed"),
+    [
+        ("0-0", (0, 0)),
+        ("1795904914259-0", (1795904914259, 0)),
+        ("1-10", (1, 10)),
+        (f"{2**64 - 1}-{2**64 - 1}", (2**64 - 1, 2**64 - 1)),
+    ],
+)
+def test_valid_cursors_parse_into_their_two_parts(cursor: str, parsed: tuple[int, int]) -> None:
+    assert parse_stream_id(cursor) == parsed
+
+
+INVALID_CURSORS = {
+    "empty": "",
+    "one part": "1795904914259",
+    "three parts": "1-2-3",
+    "a sign": "+1-0",
+    "a space": " 1-0",
+    "a newline": "1-0\n",
+    "non-ASCII digits": "\u0661\u0662\u0663-\u0660",
+    "a padded sentinel": "00-0",
+    "a padded part": "0001-0",
+    "a padded sequence": "1-01",
+    "21 digits": f"{10**20}-0",
+    "5000 digits": "9" * 5000 + "-0",
+    "20 digits above 2**64 - 1": "99999999999999999999-0",
+    "a sequence of 2**64": f"0-{2**64}",
+}
+
+
+@pytest.mark.parametrize("cursor", list(INVALID_CURSORS.values()), ids=list(INVALID_CURSORS))
+def test_cursors_outside_the_valid_form_raise(cursor: str) -> None:
+    with pytest.raises(InvalidCursorError):
+        parse_stream_id(cursor)

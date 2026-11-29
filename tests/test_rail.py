@@ -345,3 +345,24 @@ async def test_latest_cursor_validates_channel() -> None:
 
     with pytest.raises(InvalidChannelError):
         await rail.latest_cursor("orders!")
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"max_stream_length": 50, "websocket_batch_size": 100, "default_replay_limit": 10},
+        {"max_stream_length": 50, "websocket_batch_size": 10, "default_replay_limit": 100},
+    ],
+    ids=["below the batch size", "below the replay limit"],
+)
+def test_max_stream_length_must_cover_the_read_limits(settings: dict[str, int]) -> None:
+    # The Redis read() checks retention only on full batches, which is safe only when a
+    # channel keeps at least as many events as a read asks for
+    # (docs/design/cursor-contract.md, "Retention And Expiry").
+    with pytest.raises(ReplayRailError):
+        ReplayRailConfig(**settings)
+
+
+def test_max_stream_length_may_equal_the_read_limits_or_be_unset() -> None:
+    ReplayRailConfig(max_stream_length=100, websocket_batch_size=100, default_replay_limit=100)
+    ReplayRailConfig(max_stream_length=None, websocket_batch_size=500, default_replay_limit=500)

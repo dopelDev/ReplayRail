@@ -11,6 +11,7 @@ from typing import Any
 from replayrail.errors import (
     DuplicateEventConflictError,
     DuplicateEventError,
+    InvalidCursorError,
     ReplayRailError,
     ReplayWindowExpiredError,
     StoreError,
@@ -27,6 +28,8 @@ from replayrail.serializers import JsonSerializer
 _TABLE_PREFIX_RE = re.compile(r"[a-z_][a-z0-9_]{0,39}")
 # In the default configuration, a NOTIFY payload must be shorter than 8000 bytes.
 _MAX_NOTIFY_PAYLOAD_BYTES = 7999
+# Both parts of a position are stored in bigint columns.
+_MAX_BIGINT = 2**63 - 1
 
 # The SQL below names its tables {events}, {channels} and {event_ids}. The store fills
 # them in from table_prefix, which is checked to be a plain identifier, because table
@@ -265,7 +268,7 @@ class PostgresEventStore:
     ) -> list[ReplayEvent]:
         self._ensure_open()
         if after is not None:
-            validate_stream_cursor(after, allow_live=True)
+            _validate_cursor(after)
         if after == "$":
             return []
         return await self._events_after(channel, after, limit, operation="replay")
@@ -285,7 +288,7 @@ class PostgresEventStore:
         milliseconds. Closing the store ends a waiting read with StoreError.
         """
         self._ensure_open()
-        validate_stream_cursor(after, allow_live=True)
+        _validate_cursor(after)
         cursor = await self.latest_cursor(channel) if after == "$" else after
         if block_ms is None:
             return await self._events_after(channel, cursor, limit, operation="read")
@@ -432,6 +435,14 @@ class PostgresEventStore:
                 # The pool replaces a connection that is returned closed.
                 with suppress(Exception):
                     await self._pool.release(lost)
+            max_size = getattr(self._pool, "get_max_size", None)
+            if max_size is not None and max_size() < 2:
+                # Listening takes one connection for as long as the store waits, and the
+                # read queries on another, so with one connection it would wait forever.
+                raise StoreError(
+                    "PostgreSQL reads that wait need a pool of at least two connections",
+                    operation="read",
+                )
             try:
                 connection = await self._pool.acquire()
             except Exception as exc:
@@ -477,6 +488,13 @@ def _render(template: str, names: Mapping[str, str]) -> str:
     for key, value in names.items():
         template = template.replace("{" + key + "}", value)
     return template
+
+
+def _validate_cursor(cursor: str) -> None:
+    """Check a cursor as every store does, and also that the bigint columns can hold it."""
+    validate_stream_cursor(cursor, allow_live=True)
+    if cursor != "$" and max(parse_stream_id(cursor)) > _MAX_BIGINT:
+        raise InvalidCursorError("stream cursor parts must be at most 2**63 - 1 in PostgreSQL")
 
 
 def _excess(length: int, maxlen: int | None, *, approximate: bool) -> int:

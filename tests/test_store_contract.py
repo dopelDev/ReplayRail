@@ -24,13 +24,21 @@ from replayrail.errors import (
     ReplayWindowExpiredError,
     StoreError,
 )
-from replayrail.events import NewEvent, ReplayEvent, stream_id_gt, validate_stream_cursor
+from replayrail.events import (
+    NewEvent,
+    ReplayEvent,
+    parse_stream_id,
+    stream_id_gt,
+    validate_stream_cursor,
+)
 from replayrail.stores.memory import MemoryEventStore
 from replayrail.stores.postgres import PostgresEventStore
 from replayrail.stores.redis import RedisStreamStore
 
 # Builds a new, empty store of the kind under test, as a coroutine. Keyword arguments go
-# to the store's constructor, such as idempotency=True.
+# to the store's constructor, such as idempotency=True. With sharing=<store>, the new store
+# uses the same storage as that one instead, as a restarted process would; the memory
+# store has no such storage, so the test is skipped.
 StoreFactory = Callable[..., Awaitable[Any]]
 
 CREATED_AT = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
@@ -53,20 +61,22 @@ async def new_store(request: pytest.FixtureRequest) -> AsyncIterator[StoreFactor
     stores: list[Any] = []
     orphan_clients: list[Any] = []
 
-    async def factory(**options: Any) -> Any:
+    async def factory(*, sharing: Any = None, **options: Any) -> Any:
         if redis is not None:
+            prefix = f"contract-{uuid4().hex}" if sharing is None else sharing.stream_prefix
             client = redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
             try:
-                store: Any = RedisStreamStore(
-                    client, stream_prefix=f"contract-{uuid4().hex}", **options
-                )
+                store: Any = RedisStreamStore(client, stream_prefix=prefix, **options)
             except Exception:
                 orphan_clients.append(client)
                 raise
         elif pool is not None:
-            store = PostgresEventStore(pool, table_prefix=f"contract_{uuid4().hex[:12]}", **options)
+            prefix = f"contract_{uuid4().hex[:12]}" if sharing is None else sharing.table_prefix
+            store = PostgresEventStore(pool, table_prefix=prefix, **options)
             await store.create_tables()
         else:
+            if sharing is not None:
+                pytest.skip("a memory store keeps its history to itself")
             store = MemoryEventStore(**options)
         stores.append(store)
         return store
@@ -168,6 +178,89 @@ async def test_invalid_cursors_raise(store: Any) -> None:
         await store.replay("orders", after="not-a-cursor", limit=10)
     with pytest.raises(InvalidCursorError):
         await store.read("orders", after="not-a-cursor", block_ms=None, limit=10)
+
+
+# Outside the valid form of docs/design/cursor-contract.md. The PostgreSQL store also
+# rejects parts beyond bigint; see tests/test_postgres_store.py.
+INVALID_CURSORS = {
+    "non-ASCII digits": "١٢٣-٠",
+    "a padded sentinel": "00-0",
+    "a padded part": "0001-0",
+    "21 digits": f"{10**20}-0",
+    "5000 digits": "9" * 5000 + "-0",
+    "milliseconds of 2**64": f"{2**64}-0",
+    "a sequence of 2**64": f"0-{2**64}",
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cursor", list(INVALID_CURSORS.values()), ids=list(INVALID_CURSORS))
+async def test_cursors_outside_the_valid_form_raise(store: Any, cursor: str) -> None:
+    # A trimmed channel, where "00-0" was once taken for a trimmed cursor.
+    await publish_many(store, 3, maxlen=2, approximate=False)
+
+    with pytest.raises(InvalidCursorError):
+        await store.replay("orders", after=cursor, limit=10)
+    with pytest.raises(InvalidCursorError):
+        await store.read("orders", after=cursor, block_ms=None, limit=10)
+
+
+@pytest.mark.asyncio
+async def test_positions_from_the_store_are_valid_cursors(store: Any) -> None:
+    # This also covers the cursors that clients kept from earlier versions, which the
+    # stores wrote in the same form.
+    published = await publish_many(store, 3)
+
+    for event in published:
+        validate_stream_cursor(event.id)
+    validate_stream_cursor(await store.latest_cursor("orders"))
+
+
+@pytest.mark.asyncio
+async def test_concurrent_publishes_get_distinct_growing_positions(store: Any) -> None:
+    published = await asyncio.gather(*(store.publish(new_event()) for _ in range(20)))
+    replayed = await store.replay("orders", after=None, limit=100)
+
+    positions = [parse_stream_id(event.id) for event in replayed]
+    assert positions == sorted(set(positions))
+    assert sorted(ids(replayed)) == sorted(ids(published))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["replay", "read"])
+async def test_paging_through_a_history_returns_every_event_once(
+    store: Any,
+    operation: str,
+) -> None:
+    published = await publish_many(store, 7)
+    paged: list[ReplayEvent] = []
+    cursor = "0-0"
+    while True:
+        if operation == "replay":
+            batch = await store.replay("orders", after=cursor, limit=3)
+        else:
+            batch = await store.read("orders", after=cursor, block_ms=None, limit=3)
+        if not batch:
+            break
+        assert len(batch) <= 3
+        paged.extend(batch)
+        cursor = batch[-1].id
+
+    assert ids(paged) == ids(published)
+
+
+@pytest.mark.asyncio
+async def test_a_cursor_between_two_positions_continues_with_the_next_event(store: Any) -> None:
+    first = await store.publish(new_event())
+    # A later millisecond, so that a position fits between the two events.
+    await asyncio.sleep(0.01)
+    second = await store.publish(new_event())
+    milliseconds, sequence = parse_stream_id(first.id)
+    between = f"{milliseconds}-{sequence + 1}"
+    assert stream_id_gt(second.id, between)
+
+    assert ids(await store.replay("orders", after=between, limit=10)) == [second.id]
+    assert ids(await store.read("orders", after=between, block_ms=None, limit=10)) == [second.id]
 
 
 @pytest.mark.asyncio
@@ -357,6 +450,14 @@ async def test_an_empty_batch_after_the_newest_event_of_a_trimmed_channel(store:
     assert await store.read("orders", after=newest.id, block_ms=None, limit=10) == []
 
 
+@pytest.mark.asyncio
+async def test_the_zero_cursor_after_a_trim_returns_the_retained_events(store: Any) -> None:
+    retained = ids((await publish_many(store, 5, maxlen=2, approximate=False))[-2:])
+
+    assert ids(await store.replay("orders", after="0-0", limit=10)) == retained
+    assert ids(await store.read("orders", after="0-0", block_ms=None, limit=10)) == retained
+
+
 # Idempotency by event_id
 
 
@@ -425,3 +526,39 @@ async def test_an_unknown_duplicate_policy_is_rejected(new_store: StoreFactory) 
 @pytest.mark.asyncio
 async def test_healthcheck_reports_an_open_store(store: Any) -> None:
     assert await store.healthcheck() is True
+
+
+# Storage shared by two stores
+
+
+@pytest.mark.asyncio
+async def test_a_second_store_on_the_same_storage_continues_from_a_cursor(
+    new_store: StoreFactory,
+) -> None:
+    # Like a restarted process: the history stays in Redis or PostgreSQL.
+    first = await new_store()
+    published = await publish_many(first, 3)
+    second = await new_store(sharing=first)
+
+    replayed = await second.replay("orders", after=published[0].id, limit=10)
+    assert ids(replayed) == ids(published[1:])
+    newer = await second.publish(new_event())
+    assert stream_id_gt(newer.id, published[-1].id)
+    assert await first.latest_cursor("orders") == newer.id
+
+
+# Known limits (docs/design/cursor-contract.md, "What A Cursor Belongs To")
+
+
+@pytest.mark.asyncio
+async def test_a_cursor_ahead_of_the_newest_event_is_not_detected(store: Any) -> None:
+    # Left to RR-CUR-04 (roadmap phase B1): a store cannot tell a cursor ahead of its
+    # history from a valid one. It raises nothing and skips every event up to that
+    # position. A store that detects the case does better than the contract, and phase B1
+    # turns this test around.
+    published = await publish_many(store, 2)
+    ahead = f"{parse_stream_id(published[-1].id)[0] + 3_600_000}-0"
+
+    assert await store.replay("orders", after=ahead, limit=10) == []
+    await store.publish(new_event())
+    assert await store.read("orders", after=ahead, block_ms=None, limit=10) == []

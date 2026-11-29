@@ -186,7 +186,8 @@ def test_expired_last_event_id_closes_with_4410() -> None:
         create_app(
             ReplayRailConfig(
                 websocket_read_block_ms=100,
-                websocket_batch_size=10,
+                websocket_batch_size=2,
+                default_replay_limit=2,
                 max_stream_length=2,
             )
         )

@@ -1,6 +1,6 @@
 # Design: Cursor Contract
 
-Status: approved on 2026-11-28. This is phase A3 of `ROADMAP.md`, for RR-CUR-03 of the cursor review (`docs/ReplayRail_cursor_contract_and_backend_recommendations.md`). It describes the contract as it holds in 0.3.4. The changes it decides are made in phase A4, together with the shared tests.
+Status: approved on 2026-11-28 in phase A3 of `ROADMAP.md` (0.3.5), for RR-CUR-03 of the cursor review (`docs/ReplayRail_cursor_contract_and_backend_recommendations.md`). It describes the contract as it held in 0.3.4. Phase A4 made the changes it decided, together with the shared tests, in 0.3.6.
 
 ## Goals
 
@@ -56,7 +56,7 @@ Every store uses `<milliseconds>-<sequence>` positions today, the format of Redi
 
 ### Valid Cursors
 
-Decided on 2026-11-28, and implemented in A4. A cursor is valid only if all of these hold:
+Decided on 2026-11-28 and implemented in 0.3.6. A cursor is valid only if all of these hold:
 
 - It has the form `<milliseconds>-<sequence>`, and both parts are ASCII digits (`0` to `9`).
 - Neither part has leading zeros, so `00-0` and `0001-0` are invalid. The stores never produce another form. With one way of writing each position, `0-0` cannot be confused with a padded copy.
@@ -64,7 +64,7 @@ Decided on 2026-11-28, and implemented in A4. A cursor is valid only if all of t
 
 An invalid cursor raises `InvalidCursorError` before any query, and the WebSocket adapter closes with 4400 `invalid_cursor`, whichever the store.
 
-A probe of 0.3.4 on 2026-11-28 shows how far that is from today's behavior:
+Before 0.3.6, a probe of 0.3.4 on 2026-11-28 found this instead:
 
 | `last_event_id` | Memory | Redis | PostgreSQL |
 |---|---|---|---|
@@ -94,7 +94,7 @@ A 1011 tells the client to retry with the same cursor, so a malformed cursor mad
   - Memory: nothing is awaited between the check and the read.
   - PostgreSQL: the check and the read share one snapshot, since 0.3.3.
   - Redis `replay()`: the batch is read first and checked after, since 0.3.4. Trimming only removes the oldest entries [3], so a cursor that is still retained after the read proves that the batch has no gap. A trim between the two calls can only make the check raise.
-  - Redis `read()` waits with `XREAD`, and checks retention only when a batch comes back full. A trimmed cursor always yields a full batch as long as every process that publishes to the channel keeps at least as many events as a read asks for. A4 makes `ReplayRailConfig` reject a `max_stream_length` below `websocket_batch_size` or `default_replay_limit`, the limits that the adapter and `ReplayRail.read()` use. This was decided on 2026-11-28. The check covers one process's configuration only. A publisher configured elsewhere, or a direct `read()` with a larger `limit`, stays the application's responsibility.
+  - Redis `read()` waits with `XREAD`, and checks retention only when a batch comes back full. A trimmed cursor always yields a full batch as long as every process that publishes to the channel keeps at least as many events as a read asks for. Since 0.3.6, `ReplayRailConfig` rejects a `max_stream_length` below `websocket_batch_size` or `default_replay_limit`, the limits that the adapter and `ReplayRail.read()` use. This was decided on 2026-11-28. The check covers one process's configuration only. A publisher configured elsewhere, or a direct `read()` with a larger `limit`, stays the application's responsibility.
 - A history deleted outside ReplayRail is not detected, for example a Redis key removed with `DEL` or trimmed to zero entries. With no event left, a store cannot tell it from a channel that never had events. See What A Cursor Belongs To.
 
 ## From Replay To Live
@@ -116,7 +116,7 @@ A 1011 tells the client to retry with the same cursor, so a malformed cursor mad
 | 4429 `slow_consumer` | The client fell behind its channel's shared loop. Its cursor is still good. | Reconnect with the last applied cursor. |
 | 1011 `store_error`, `internal_error` | The store or the server failed. The cursor is still good. | Reconnect with the last applied cursor, after a delay. |
 
-From A4 on, the cursor itself can no longer cause a 1011.
+Since 0.3.6, the cursor itself can no longer cause a 1011.
 
 ## Client Rules
 
@@ -125,8 +125,8 @@ From A4 on, the cursor itself can no longer cause a 1011.
 - After a reconnect, any event that the client received but did not record as applied arrives again. Drop duplicates by `event_id`, or make applying an event idempotent.
 - After a 4410, resynchronizing means getting a new state together with the cursor that matches it. Reloading the state and then reconnecting live is not enough on its own: events published between the two steps can be lost or applied twice. Two ways are safe:
   - The application's API returns its state together with the position of the last event that state includes, for example from a read model that stores the `id` of each event it applies. The client reconnects with that cursor.
-  - The client connects live first, with control messages, and keeps the events it receives. It then loads the state from the API, and applies only the kept events that the state does not include yet, recognized by entity version or by `event_id`.
-- The README says today "Reload the current state from your API, then reconnect without `last_event_id`", which leaves that gap open. A4 rewrites it.
+  - The client connects first with `last_event_id=$`, a live start, and keeps the events that arrive once the connection is open. It then loads the state from the API, and applies only the kept events that the state does not include yet, recognized by entity version or by `event_id`.
+- Before 0.3.6 the README said "Reload the current state from your API, then reconnect without `last_event_id`", which left that gap open. 0.3.6 rewrote that advice and its example.
 
 ## What A Cursor Belongs To
 
@@ -150,7 +150,7 @@ A cursor is not a credential. The `authorize` hook decides access before any cur
 
 - Positions come from the process clock, which every channel of the instance shares. The history is lost when the process ends, so the memory store is for tests and development, not for durability.
 - Nothing is awaited between the retention check and the read.
-- Finding, fixed in A4: when the wall clock goes back, the next position can be smaller than the previous one, which breaks the order. A new position must never be smaller than the last one, as in PostgreSQL's `GREATEST`.
+- Finding, fixed in 0.3.6: when the wall clock goes back, the next position can be smaller than the previous one, which breaks the order. A new position must never be smaller than the last one, as in PostgreSQL's `GREATEST`.
 
 ### Redis Streams
 
@@ -178,7 +178,7 @@ A store keeps this contract if it does the following:
 
 `tests/test_store_contract.py` checks the shared behaviors: add the store's factory to its `new_store` fixture.
 
-## Tests In A4
+## Tests In A4 (0.3.6)
 
 The checklist of section 8.1 of the review, mapped to this contract:
 
@@ -208,22 +208,24 @@ Section 8.2 of the review adds these cases, with these outcomes:
 - Redis: the trims are covered by A2, and a recreated key is a documented limit (B1).
 - PostgreSQL:
   - the clock going back: a new test moves the channel's last position into the future, and the next position must follow it;
-  - a pool of one connection: tested in A4, or documented if it cannot work.
+  - a pool of one connection: a read that waits holds one connection to listen and needs another to query. Since 0.3.6 it raises `StoreError` instead of waiting forever.
 
-## Changes In A4
+## Changes In A4 (0.3.6)
 
 1. `parse_stream_id` accepts only valid cursors (Valid Cursors), and the PostgreSQL store rejects parts above 2^63 − 1 with `InvalidCursorError`.
 2. `ReplayRailConfig` rejects a `max_stream_length` below `websocket_batch_size` or `default_replay_limit`.
 3. The memory store's positions never go back with the clock.
 4. The tests listed in Tests In A4.
 5. The README covers valid cursors, the client rules and the resynchronization after 4410. Its close-code table also says that 4400 covers out-of-range cursors and that a 1011 never comes from the cursor.
+6. A PostgreSQL read that waits, on a pool of one connection, raises `StoreError`.
 
 ## Compatibility
 
-- This phase changes no code.
-- In A4:
+- Phase A3 changed no code.
+- In 0.3.6:
   - A cursor that is not in the valid form closes with 4400. Before, it closed with 4410 or 1011, or was accepted as a cursor ahead of the history. ReplayRail never produced such a cursor, so only cursors written by hand are affected.
   - A configuration with `max_stream_length` below `websocket_batch_size` or `default_replay_limit` raises `ReplayRailError` when it is created. The defaults (10 000, 100 and 100) are not affected.
+  - A PostgreSQL read that waits, on a pool of one connection, raises `StoreError`. Before, it waited forever.
 
 ## Sources
 

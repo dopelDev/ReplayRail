@@ -22,7 +22,12 @@ JsonMapping = Mapping[str, Any]
 _CHANNEL_RE = re.compile(r"^[A-Za-z0-9._\-:/]+$")
 _EVENT_TYPE_RE = re.compile(r"^[A-Za-z0-9._\-:]+$")
 _EVENT_ID_RE = re.compile(r"^[A-Za-z0-9._:-]+$")
-_STREAM_ID_RE = re.compile(r"^\d+-\d+$")
+# Each part of a cursor: ASCII digits without leading zeros, at most 20 of them, and at
+# most 2**64 - 1, since a Redis stream ID is two 64-bit integers. See "Valid Cursors" in
+# docs/design/cursor-contract.md.
+_STREAM_ID_PART = r"(?:0|[1-9][0-9]{0,19})"
+_STREAM_ID_RE = re.compile(rf"{_STREAM_ID_PART}-{_STREAM_ID_PART}")
+_MAX_STREAM_ID_PART = 2**64 - 1
 
 
 def generate_event_id() -> str:
@@ -85,9 +90,15 @@ def parse_stream_id(value: str) -> tuple[int, int]:
     if not isinstance(value, str) or not value:
         raise InvalidCursorError("stream cursor must be a non-empty string")
     if _STREAM_ID_RE.fullmatch(value) is None:
-        raise InvalidCursorError("stream cursor must use '<milliseconds>-<sequence>' format")
-    milliseconds, sequence = value.split("-", maxsplit=1)
-    return int(milliseconds), int(sequence)
+        raise InvalidCursorError(
+            "stream cursor must use '<milliseconds>-<sequence>' format, in ASCII digits "
+            "without leading zeros"
+        )
+    left, right = value.split("-")
+    milliseconds, sequence = int(left), int(right)
+    if milliseconds > _MAX_STREAM_ID_PART or sequence > _MAX_STREAM_ID_PART:
+        raise InvalidCursorError("stream cursor parts must be at most 2**64 - 1")
+    return milliseconds, sequence
 
 
 def validate_stream_cursor(value: str, *, allow_live: bool = False) -> None:

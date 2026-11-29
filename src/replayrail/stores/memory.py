@@ -183,7 +183,8 @@ class MemoryEventStore:
             raise StoreError("memory event store is closed")
 
     def _next_id(self) -> str:
-        now_ms = int(time.time() * 1000)
+        # Never below the last position, even when the wall clock goes back.
+        now_ms = max(int(time.time() * 1000), self._last_ms)
         if now_ms == self._last_ms:
             self._sequence += 1
         else:

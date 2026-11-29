@@ -172,7 +172,7 @@ async def test_store_errors_on_replay_and_read_report_failed() -> None:
 @pytest.mark.asyncio
 async def test_invalid_and_expired_cursors_are_not_failures() -> None:
     observer = RecordingObserver()
-    config = ReplayRailConfig(max_stream_length=2)
+    config = ReplayRailConfig(max_stream_length=2, websocket_batch_size=2, default_replay_limit=2)
     rail = ReplayRail(MemoryEventStore(), config=config, observer=observer)
     first = await publish_order(rail)
     await publish_order(rail)

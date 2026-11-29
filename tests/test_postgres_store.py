@@ -14,8 +14,8 @@ from uuid import uuid4
 import pytest
 
 from replayrail import ReplayRail, ReplayRailConfig
-from replayrail.errors import ReplayWindowExpiredError, StoreError
-from replayrail.events import NewEvent, stream_id_gt
+from replayrail.errors import InvalidCursorError, ReplayWindowExpiredError, StoreError
+from replayrail.events import NewEvent, parse_stream_id, stream_id_gt
 from replayrail.integrations.fastapi import ReplayRailWebSocket
 from replayrail.stores.postgres import PostgresEventStore
 
@@ -308,3 +308,87 @@ async def test_a_trim_between_the_retention_check_and_the_read_drops_nothing(
     if result is not None:
         # Otherwise the batch must continue right after the cursor, without a gap.
         assert [event.id for event in result][:3] == [event.id for event in events[2:5]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cursor", [f"{2**63}-0", f"0-{2**63}"], ids=["milliseconds", "sequence"])
+async def test_a_cursor_beyond_bigint_is_invalid(make_store: Any, cursor: str) -> None:
+    store = await make_store()
+    await store.publish(order_created())
+
+    with pytest.raises(InvalidCursorError):
+        await store.replay("orders", after=cursor, limit=10)
+    with pytest.raises(InvalidCursorError):
+        await store.read("orders", after=cursor, block_ms=None, limit=10)
+    # The largest bigint is still a valid cursor, ahead of every event.
+    assert await store.replay("orders", after=f"{2**63 - 1}-{2**63 - 1}", limit=10) == []
+
+
+@pytest.mark.asyncio
+async def test_latest_cursor_never_returns_a_position_that_is_not_committed(
+    make_store: Any,
+    pool: Any,
+) -> None:
+    store = await make_store()
+    committed = await store.publish(order_created())
+    # A second store on the same tables, whose publish pauses once it has taken the next
+    # position, before its transaction commits.
+    paused = PausingPool(pool, store._next_id)
+    publisher = PostgresEventStore(paused, table_prefix=store.table_prefix)
+    publishing = asyncio.create_task(publisher.publish(order_created()))
+    await asyncio.wait_for(paused.paused.wait(), timeout=5)
+
+    try:
+        assert await store.latest_cursor("orders") == committed.id
+    finally:
+        paused.resume.set()
+    published = await asyncio.wait_for(publishing, timeout=5)
+    assert await store.latest_cursor("orders") == published.id
+
+
+@pytest.mark.asyncio
+async def test_positions_keep_growing_when_the_database_clock_is_behind(
+    make_store: Any,
+    pool: Any,
+) -> None:
+    store = await make_store()
+    first = await store.publish(order_created())
+    # As if the database clock had gone back an hour: the channel's last position is an
+    # hour ahead of it.
+    ahead = parse_stream_id(first.id)[0] + 3_600_000
+    await pool.execute(
+        "UPDATE " + store.table_prefix + "_channels SET last_ms = $1, last_seq = 5"
+        " WHERE channel = $2",
+        ahead,
+        "orders",
+    )
+    second = await store.publish(order_created())
+
+    assert second.id == f"{ahead}-6"
+
+
+@pytest.mark.asyncio
+async def test_a_waiting_read_needs_a_pool_of_two_connections() -> None:
+    if not os.getenv("POSTGRES_URL"):
+        pytest.skip("POSTGRES_URL not set")
+    asyncpg = pytest.importorskip("asyncpg")
+    small = await asyncpg.create_pool(os.environ["POSTGRES_URL"], min_size=1, max_size=1)
+    store = PostgresEventStore(small, table_prefix=f"pg_{uuid4().hex[:12]}")
+    try:
+        await store.create_tables()
+        published = await store.publish(order_created())
+        # A read that does not wait needs one connection at a time.
+        events = await store.read("orders", after="0-0", block_ms=None, limit=10)
+        assert [event.id for event in events] == [published.id]
+        # A read that waits keeps one connection listening and queries on another, so with
+        # a pool of one it raises instead of waiting forever.
+        with pytest.raises(StoreError):
+            await asyncio.wait_for(
+                store.read("orders", after=published.id, block_ms=50, limit=10),
+                timeout=5,
+            )
+    finally:
+        await store.close()
+        tables = ", ".join(f"{store.table_prefix}_{name}" for name in TABLES)
+        await small.execute("DROP TABLE IF EXISTS " + tables)
+        await small.close()
