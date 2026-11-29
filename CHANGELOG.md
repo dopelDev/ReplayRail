@@ -2,6 +2,45 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.3.6 - 2026-11-28
+
+### Fixed
+
+- Malformed and out-of-range cursors now raise `InvalidCursorError` in every store, and a
+  WebSocket closes with 4400 `invalid_cursor`. Only the valid form of
+  `docs/design/cursor-contract.md` is accepted:
+  - ASCII digits without leading zeros;
+  - at most 20 digits per part;
+  - each part within the store's range: 2^64 − 1, or 2^63 − 1 in PostgreSQL.
+
+  Before, such a cursor closed with 4410, or with 1011, which made clients retry forever, or
+  it was taken as a cursor ahead of the history. `00-0` is no longer taken for a trimmed
+  cursor.
+- The memory store's positions no longer go back when the wall clock does, which broke the
+  order of a channel.
+- A `PostgresEventStore` read that waits, on a pool of one connection, raises `StoreError`
+  instead of waiting forever.
+
+### Changed
+
+- `ReplayRailConfig` rejects a `max_stream_length` below `websocket_batch_size` or
+  `default_replay_limit`. The Redis store's `read()` checks retention only on full batches,
+  so a channel must keep at least as many events as a read asks for. The defaults are not
+  affected.
+- The README gives the client rules for cursors, and a safe way to resynchronize after a
+  4410: load the state together with the cursor it reflects, then reconnect with that
+  cursor. Its browser example now does that, and URL-encodes the cursor.
+
+### Added
+
+- Shared tests for the cursor contract (phase A4 of the roadmap, RR-CUR-03):
+  - concurrent publishes, paging through a history, a cursor between two positions, and
+    the zero cursor after a trim;
+  - positions that pass the stricter validation, and a second store on the same storage;
+  - a cursor ahead of the newest event, a known limit that step 8 of the roadmap takes up.
+- Tests for a PostgreSQL publish that has not committed yet, a database clock behind the
+  channel's last position, and a client that reconnects with an earlier cursor.
+
 ## 0.3.5 - 2026-11-28
 
 ### Added

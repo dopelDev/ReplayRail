@@ -1,6 +1,6 @@
 [project]
 name = "replayrail"
-version = "0.3.5"
+version = "0.3.6"
 description = "Durable, replayable and auditable realtime events for Python WebSockets, powered by Redis Streams."
 readme = "README.md"
 requires-python = ">=3.14"
