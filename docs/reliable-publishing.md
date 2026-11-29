@@ -28,7 +28,7 @@ ReplayRail does not own this transaction. Your application owns the transaction,
 
 ## How ReplayRail helps without owning your database
 
-ReplayRail provides stable `event_id`, `prepare_event()`, `publish_event()`, serialization helpers, and optional Redis idempotency to make external outbox implementations safer.
+ReplayRail provides stable `event_id`, `prepare_event()`, `publish_event()`, serialization helpers, and optional idempotency by `event_id` in every store to make external outbox implementations safer.
 
 Use `prepare_event()` before the database transaction commits. Store the prepared event data in your own outbox using `new_event_to_dict()`. Later, reconstruct the event with `new_event_from_dict()` and publish with `publish_event()`.
 

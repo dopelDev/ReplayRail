@@ -392,3 +392,93 @@ async def test_a_waiting_read_needs_a_pool_of_two_connections() -> None:
         tables = ", ".join(f"{store.table_prefix}_{name}" for name in TABLES)
         await small.execute("DROP TABLE IF EXISTS " + tables)
         await small.close()
+
+
+# Idempotency rows and their cleanup (RR-IDEM-01)
+
+
+async def count_event_ids(pool: Any, store: PostgresEventStore, *, expired: bool) -> int:
+    condition = "expires_at <= now()" if expired else "expires_at IS NULL OR expires_at > now()"
+    count: int = await pool.fetchval(
+        "SELECT count(*) FROM " + store.table_prefix + "_event_ids WHERE " + condition
+    )
+    return count
+
+
+async def add_expired_event_ids(pool: Any, store: PostgresEventStore, count: int) -> None:
+    """Insert ``count`` rows whose deduplication window has ended."""
+    await pool.execute(
+        "INSERT INTO " + store.table_prefix + "_event_ids"
+        " (event_id, channel, ms, seq, fingerprint, expires_at)"
+        " SELECT 'expired-' || n, 'orders', n, 0, '', now() - interval '1 second'"
+        " FROM generate_series(1, $1::integer) AS n",
+        count,
+    )
+
+
+@pytest.mark.asyncio
+async def test_expired_event_ids_are_deleted_in_batches_as_the_store_publishes(
+    make_store: Any,
+    pool: Any,
+) -> None:
+    store = await make_store(idempotency=True)
+    await add_expired_event_ids(pool, store, 1500)
+
+    # The store's first idempotent publish deletes up to 1000 expired rows once it has
+    # committed, and so does every 100th one after it.
+    await store.publish(order_created(event_id="publish-1"))
+    assert await count_event_ids(pool, store, expired=True) == 500
+    for number in range(2, 101):
+        await store.publish(order_created(event_id=f"publish-{number}"))
+    assert await count_event_ids(pool, store, expired=True) == 500
+    await store.publish(order_created(event_id="publish-101"))
+    assert await count_event_ids(pool, store, expired=True) == 0
+    assert await count_event_ids(pool, store, expired=False) == 101
+
+
+@pytest.mark.asyncio
+async def test_the_cleanup_keeps_every_event_id_still_in_its_window(
+    make_store: Any,
+    pool: Any,
+) -> None:
+    store = await make_store(idempotency=True)
+    # A second store on the same tables, whose event_ids never expire.
+    forever_store = PostgresEventStore(
+        pool, table_prefix=store.table_prefix, idempotency=True, idempotency_ttl_seconds=None
+    )
+    kept_event = order_created(event_id="kept")
+    forever_event = order_created(event_id="forever")
+    kept = await store.publish(kept_event)
+    forever = await forever_store.publish(forever_event)
+    await add_expired_event_ids(pool, store, 10)
+
+    # A third store on the same tables: its first idempotent publish runs the cleanup.
+    cleaner = PostgresEventStore(pool, table_prefix=store.table_prefix, idempotency=True)
+    await cleaner.publish(order_created(event_id="trigger"))
+
+    assert await count_event_ids(pool, store, expired=True) == 0
+    # Duplicates of the rows still in their window are still detected.
+    assert (await store.publish(kept_event)).id == kept.id
+    assert (await forever_store.publish(forever_event)).id == forever.id
+
+
+@pytest.mark.asyncio
+async def test_an_event_id_publishes_again_once_its_window_ends(
+    make_store: Any,
+    pool: Any,
+) -> None:
+    store = await make_store(idempotency=True)
+    event = order_created(event_id="late-retry")
+    first = await store.publish(event)
+    # As if the window, a day by default, had passed.
+    await pool.execute(
+        "UPDATE " + store.table_prefix + "_event_ids"
+        " SET expires_at = now() - interval '1 second' WHERE event_id = $1",
+        "late-retry",
+    )
+
+    second = await store.publish(event)
+
+    assert stream_id_gt(second.id, first.id)
+    replayed = await store.replay("orders", after=None, limit=10)
+    assert [item.event_id for item in replayed] == ["late-retry", "late-retry"]

@@ -18,7 +18,7 @@ from replayrail.errors import (
     ReplayWindowExpiredError,
     StoreError,
 )
-from replayrail.events import NewEvent, datetime_to_wire
+from replayrail.events import NewEvent, datetime_to_wire, stream_id_gt
 from replayrail.stores.redis import RedisStreamStore
 
 
@@ -397,3 +397,38 @@ async def test_a_history_deleted_outside_replayrail_is_not_detected(
 
     assert await store.replay("orders", after=first.id, limit=10) == []
     assert await store.read("orders", after=first.id, block_ms=None, limit=10) == []
+
+
+@pytest.mark.asyncio
+async def test_idempotency_keys_expire_after_their_ttl(redis_client: Any) -> None:
+    store = RedisStreamStore(
+        redis_client,
+        stream_prefix=f"test-rr-{uuid4().hex}",
+        idempotency=True,
+        idempotency_ttl_seconds=60,
+    )
+    event = order_created()
+    first = await store.publish(event)
+    key = store._idempotency_key(event.event_id)
+    assert 0 < await redis_client.ttl(key) <= 60
+
+    # As if the 60 seconds had passed: the same event_id publishes a new event.
+    await redis_client.pexpire(key, 1)
+    await asyncio.sleep(0.05)
+    second = await store.publish(event)
+
+    assert stream_id_gt(second.id, first.id)
+
+
+@pytest.mark.asyncio
+async def test_idempotency_keys_without_a_ttl_never_expire(redis_client: Any) -> None:
+    store = RedisStreamStore(
+        redis_client,
+        stream_prefix=f"test-rr-{uuid4().hex}",
+        idempotency=True,
+        idempotency_ttl_seconds=None,
+    )
+    event = order_created()
+    await store.publish(event)
+
+    assert await redis_client.ttl(store._idempotency_key(event.event_id)) == -1

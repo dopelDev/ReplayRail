@@ -61,6 +61,8 @@ CREATE TABLE IF NOT EXISTS {event_ids} (
     fingerprint text NOT NULL,
     expires_at timestamptz
 );
+CREATE INDEX IF NOT EXISTS {event_ids}_expires_at
+    ON {event_ids} (expires_at) WHERE expires_at IS NOT NULL;
 """
 
 # Locks the channel's row until the commit and takes its next ID: the database clock in
@@ -107,6 +109,22 @@ ON CONFLICT (event_id) DO UPDATE SET
     seq = EXCLUDED.seq,
     fingerprint = EXCLUDED.fingerprint,
     expires_at = EXCLUDED.expires_at"""
+
+# Deletes up to $1 event_ids rows whose deduplication window has ended, oldest first. SKIP
+# LOCKED lets concurrent publishes delete different rows instead of waiting for each other.
+_DELETE_EXPIRED_EVENT_IDS = """\
+DELETE FROM {event_ids} WHERE event_id IN (
+    SELECT event_id FROM {event_ids}
+    WHERE expires_at <= now()
+    ORDER BY expires_at
+    LIMIT $1
+    FOR UPDATE SKIP LOCKED
+)"""
+# The store's first idempotent publish deletes expired event_ids rows, and so does every
+# 100th one after it: up to 1000 rows each time, ten times what those publishes add, so the
+# cleanup keeps up with any steady rate and works off a backlog.
+_EXPIRED_EVENT_IDS_INTERVAL = 100
+_EXPIRED_EVENT_IDS_BATCH = 1000
 
 _NOTIFY = "SELECT pg_notify($1, $2)"
 
@@ -176,6 +194,7 @@ class PostgresEventStore:
         self._shrink = _render(_SHRINK, names)
         self._find_event_id = _render(_FIND_EVENT_ID, names)
         self._save_event_id = _render(_SAVE_EVENT_ID, names)
+        self._delete_expired_event_ids = _render(_DELETE_EXPIRED_EVENT_IDS, names)
         self._oldest = _render(_OLDEST, names)
         self._events_after_sql = _render(_EVENTS_AFTER, names)
         self._latest = _render(_LATEST, names)
@@ -185,6 +204,8 @@ class PostgresEventStore:
         self._lost_listener: Any = None
         self._listener_lock = asyncio.Lock()
         self._closed = False
+        # Idempotent publishes left before the next cleanup of expired event_ids rows.
+        self._publishes_until_cleanup = 0
 
     def schema_sql(self) -> str:
         """Return the SQL that ``create_tables()`` runs."""
@@ -257,7 +278,23 @@ class PostgresEventStore:
                 channel=event.channel,
                 event_id=event.event_id,
             ) from exc
+        if self._idempotency_enabled:
+            await self._delete_expired_event_id_rows()
         return _replay_event(event, f"{ms}-{seq}")
+
+    async def _delete_expired_event_id_rows(self) -> None:
+        """Delete a batch of event_ids rows whose deduplication window has ended.
+
+        The store's first idempotent publish does it, then every 100th, each time after the
+        publish has committed and outside the channel's lock. A failure leaves the rows for
+        a later cleanup, and never fails the publish that already succeeded.
+        """
+        if self._publishes_until_cleanup > 0:
+            self._publishes_until_cleanup -= 1
+            return
+        self._publishes_until_cleanup = _EXPIRED_EVENT_IDS_INTERVAL - 1
+        with suppress(Exception):
+            await self._pool.execute(self._delete_expired_event_ids, _EXPIRED_EVENT_IDS_BATCH)
 
     async def replay(
         self,

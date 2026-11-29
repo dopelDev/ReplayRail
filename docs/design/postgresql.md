@@ -28,7 +28,7 @@ Status: approved on 2026-11-28 and implemented: the contract test suite in 0.2.3
 
 - `{prefix}_events`: one row per event, with `channel`, `ms`, `seq`, `event_id`, `type`, `payload`, `actor`, `metadata` (JSONB) and `created_at`. The primary key is `(channel, ms, seq)`, so reads after a cursor use the index.
 - `{prefix}_channels`: one row per channel, with its newest ID (`last_ms`, `last_seq`) and the number of events it retains. This row is the channel's lock.
-- `{prefix}_event_ids`: with idempotency on, one row per `event_id`, with its stream ID, a fingerprint of its content and its expiry.
+- `{prefix}_event_ids`: with idempotency on, one row per `event_id`, with its stream ID, a fingerprint of its content and its expiry. Since 0.3.7 it has a partial index on `expires_at` for the cleanup below.
 
 ## Publishing
 
@@ -43,6 +43,14 @@ Each publish is one transaction:
 The row lock lasts until the commit. Publishes to one channel therefore run one at a time, in the order of their IDs, and a reader never sees ID 11 before ID 10. Different channels publish in parallel. A rollback undoes the ID together with the event, so there are no gaps.
 
 Idempotency follows the memory and Redis stores. A duplicate `event_id` with the same content returns the stored event, or raises `DuplicateEventError` with `duplicate_policy="raise"`; different content raises `DuplicateEventConflictError`. Two concurrent publishes of one `event_id` store it once: a transaction-scoped advisory lock on the `event_id` makes the second one wait for the first, and then find it.
+
+Since 0.3.7, the store deletes `event_id` rows whose window has ended (RR-IDEM-01 in the cursor review):
+
+- The store's first idempotent publish, and every 100th one after it, deletes up to 1,000 expired rows, oldest first. That is ten times what those publishes add.
+- The delete runs after the publish has committed, outside the channel's lock. A failure leaves the rows for a later cleanup and never fails the publish.
+- `FOR UPDATE SKIP LOCKED` lets concurrent publishes delete different rows without waiting for each other.
+- A row still in its window, or without expiry, is never deleted.
+- On PostgreSQL 19 in the gate's container, this added about 10 µs to the median idempotent publish (about 680 µs). Deleting a row on each publish instead added about 195 µs.
 
 ## Retention
 

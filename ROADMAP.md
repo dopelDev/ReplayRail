@@ -64,7 +64,7 @@ Done in 0.3.2.
 
 | Phase | Version | Work | Done when |
 |---|---|---|---|
-| A5 | 0.3.7 | RR-IDEM-01: PostgreSQL skips expired `{prefix}_event_ids` rows but never deletes them. Add a cleanup policy, with an index on `expires_at` and deletes in batches, and document how long deduplication lasts compared with retention. | Expiry and cleanup are tested, and a duplicate within the window is still detected. |
+| A5 | 0.3.7 (done) | RR-IDEM-01: PostgreSQL skips expired `{prefix}_event_ids` rows but never deletes them. Add a cleanup policy, with an index on `expires_at` and deletes in batches, and document how long deduplication lasts compared with retention. | Expiry and cleanup are tested, and a duplicate within the window is still detected. |
 | A6 | 0.3.8 | RR-DOC-01: the package description still says "powered by Redis Streams". Describe every backend, with its limits, in the metadata and the README. | The metadata and the README match the backends. |
 
 ## Then: A Backend-Neutral Cursor Contract

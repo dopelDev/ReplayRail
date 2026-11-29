@@ -271,17 +271,19 @@ ReplayRail is outbox-friendly via:
 - `prepare_event()`
 - `publish_event()`
 - event serialization helpers
-- optional Redis idempotency
+- optional idempotency by `event_id`, in every store
 
 See [docs/reliable-publishing.md](docs/reliable-publishing.md).
 
-## Redis idempotency
+## Idempotency
 
-`RedisStreamStore(..., idempotency=True)` can deduplicate publishes by logical `event_id` for outbox retry flows. By default, duplicate matching events return the existing stream id. With `duplicate_policy="raise"`, duplicates raise `DuplicateEventError`.
+With `idempotency=True`, every store can deduplicate publishes by logical `event_id` for outbox retry flows, for example `RedisStreamStore(..., idempotency=True)`. By default, duplicate matching events return the existing stream id. With `duplicate_policy="raise"`, duplicates raise `DuplicateEventError`.
 
 If the same `event_id` is reused for different content, ReplayRail raises `DuplicateEventConflictError`.
 
-See [docs/idempotency.md](docs/idempotency.md).
+In Redis and PostgreSQL, deduplication lasts `idempotency_ttl_seconds`, a day by default; the memory store deduplicates for as long as it lives. A retry after that window publishes a second event with the same `event_id`.
+
+See [docs/idempotency.md](docs/idempotency.md), which also compares the window with retention.
 
 ## PostgreSQL
 
@@ -304,7 +306,7 @@ rail = ReplayRail(store)
 - Publishes to one channel run one at a time, so event IDs follow commit order without gaps. Different channels publish in parallel.
 - Publishing is still a write separate from your own data, so critical workflows still need an outbox, as with Redis; see [Reliable publishing and databases](#reliable-publishing-and-databases).
 - Payloads, actors and metadata are stored as JSONB, which cannot hold the NUL character (`\u0000`); publishing one raises `StoreError`.
-- The idempotency options work as in `RedisStreamStore`.
+- The idempotency options work as in `RedisStreamStore`. The store deletes expired `event_id` rows as it publishes, in batches; see [docs/idempotency.md](docs/idempotency.md). If you create the tables with your own migrations, add the index on `expires_at` that `schema_sql()` includes since 0.3.7.
 
 See [docs/design/postgresql.md](docs/design/postgresql.md).
 
@@ -431,7 +433,7 @@ You can use `redis.asyncio` directly. ReplayRail adds reusable application seman
 - Logical `event_id` for tracing and deduplication.
 - `ReplayRail.prepare_event(...)` and `ReplayRail.publish_event(...)`.
 - Stable event dict serialization helpers.
-- Optional Redis and memory-store idempotency by `event_id`.
+- Optional idempotency by `event_id` in the memory, Redis and PostgreSQL stores.
 - Optional healthcheck support.
 - Reliable publishing documentation for app-owned outbox patterns.
 - Minimal FastAPI example.
