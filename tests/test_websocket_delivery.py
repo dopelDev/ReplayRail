@@ -1166,6 +1166,44 @@ async def test_a_large_backlog_does_not_make_a_subscriber_slow() -> None:
     assert returning.closed == []
 
 
+async def check_a_trim_during_the_catch_up_closes_with_4410(inner: Any) -> None:
+    first = await inner.publish(order_created())
+    backlog = [await inner.publish(order_created()) for _ in range(4)]
+    store = ReplayHooks(inner)
+
+    async def trim() -> None:
+        for _ in range(3):
+            await inner.publish(order_created(), maxlen=3, approximate=False)
+
+    # Replay 1, the initial one, comes back full. The trim before replay 2 removes the last
+    # event it sent, so the catch-up cannot go on (RR-CUR-02).
+    store.before[2] = trim
+    rail = make_rail(store, default_replay_limit=2, websocket_batch_size=2)
+    websocket = with_control(FakeWebSocket())
+
+    # Without the 4410, the subscription would go on to wait for live events.
+    await asyncio.wait_for(
+        ReplayRailWebSocket(rail).subscribe(websocket, channel="orders", last_event_id=first.id),
+        timeout=5,
+    )
+
+    assert summary(websocket) == event_lines(backlog[:2]) + ["closing:4410"]
+    assert websocket.closed == [(4410, "replay_window_expired")]
+    assert store.replays == 2
+
+
+@pytest.mark.asyncio
+async def test_a_trim_during_the_catch_up_closes_with_4410_with_memory_store() -> None:
+    await check_a_trim_during_the_catch_up_closes_with_4410(MemoryEventStore())
+
+
+@pytest.mark.asyncio
+async def test_a_trim_during_the_catch_up_closes_with_4410_with_redis_store(
+    redis_event_store: RedisStreamStore,
+) -> None:
+    await check_a_trim_during_the_catch_up_closes_with_4410(redis_event_store)
+
+
 @pytest.mark.asyncio
 async def test_a_live_start_behind_the_loop_replays_the_gap() -> None:
     inner = MemoryEventStore()

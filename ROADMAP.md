@@ -56,7 +56,7 @@ Done in 0.3.2.
 | Phase | Version | Work | Done when |
 |---|---|---|---|
 | A1 | 0.3.3 (done) | RR-CUR-01: a deterministic test that trims the history between PostgreSQL's retention check and its batch read, then both queries under one snapshot. | The batch comes back complete, or with an explicit error. |
-| A2 | 0.3.4 | RR-CUR-02: the same for Redis `replay()`, which the fanout catch-up also uses. Also partial and empty batches, a fully deleted history, and a trim during a catch-up. | No event is dropped silently within the contract. |
+| A2 | 0.3.4 (done) | RR-CUR-02: the same test for Redis `replay()`, which the fanout catch-up also uses, then the batch read before the retention check, as in `read()`. Also partial and empty batches, a fully deleted history, and a trim during a catch-up. | No event is dropped silently within the contract. |
 | A3 | 0.3.5 | RR-CUR-03, design: `docs/design/cursor-contract.md`. It covers the order per channel, the scope of a cursor, the `0-0` and `$` sentinels, the cut-off that `latest_cursor()` returns, the handoff from replay to live, and 4410 and 4429. | The design is approved. |
 | A4 | 0.3.6 | RR-CUR-03, tests: the items of the checklist in section 8.1 of the review that apply today, in `tests/test_store_contract.py`. | Every store passes, or its limit is documented. |
 
@@ -73,7 +73,7 @@ Done in 0.3.2.
 
 | Phase | Version | Work | Done when |
 |---|---|---|---|
-| B1 | 0.3.9 | Design for RR-CUR-04 and RR-CUR-05: what a cursor belongs to (the channel, the storage and the generation of its history), cursors ahead of the newest event, recovery after a reset, and a native cursor per store versus a versioned token. Clients treat cursors as opaque strings. | The design is approved before the public API changes. |
+| B1 | 0.3.9 | Design for RR-CUR-04 and RR-CUR-05: what a cursor belongs to (the channel, the storage and the generation of its history), cursors ahead of the newest event, recovery after a reset or after a history deleted outside ReplayRail (which no store detects today), and a native cursor per store versus a versioned token. Clients treat cursors as opaque strings. | The design is approved before the public API changes. |
 | B2 | 0.3.10 | A cursor codec per store (`validate`, `compare`), so that the core and the fanout stop using the Redis-shaped `stream_id_*` functions, and `latest_cursor()` becomes required. | The shared suite passes, and existing `ms-seq` cursors keep working. |
 | B3 | 0.3.11 | Cursors from another channel or generation are rejected, or documented as a limit of legacy cursors; compatibility tests from sections 6.3 and 8.1 of the review. | A verifiable migration, or an explicit resynchronization. |
 

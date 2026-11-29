@@ -326,6 +326,37 @@ async def test_read_after_a_trimmed_cursor_raises(store: Any) -> None:
         await store.read("orders", after=first.id, block_ms=None, limit=2)
 
 
+@pytest.mark.asyncio
+async def test_a_trim_between_two_batches_raises_on_the_next_one(store: Any) -> None:
+    await publish_many(store, 4, maxlen=10, approximate=False)
+    first_batch = await store.replay("orders", after=None, limit=2)
+    # Three more events with maxlen=3 trim every event of the first batch.
+    await publish_many(store, 3, maxlen=3, approximate=False)
+
+    with pytest.raises(ReplayWindowExpiredError):
+        await store.replay("orders", after=first_batch[-1].id, limit=2)
+    with pytest.raises(ReplayWindowExpiredError):
+        await store.read("orders", after=first_batch[-1].id, block_ms=None, limit=2)
+
+
+@pytest.mark.asyncio
+async def test_a_partial_batch_after_the_oldest_retained_event(store: Any) -> None:
+    published = await publish_many(store, 5, maxlen=3, approximate=False)
+    oldest = published[2]
+
+    rest = ids(published[3:])
+    assert ids(await store.replay("orders", after=oldest.id, limit=10)) == rest
+    assert ids(await store.read("orders", after=oldest.id, block_ms=None, limit=10)) == rest
+
+
+@pytest.mark.asyncio
+async def test_an_empty_batch_after_the_newest_event_of_a_trimmed_channel(store: Any) -> None:
+    newest = (await publish_many(store, 5, maxlen=2, approximate=False))[-1]
+
+    assert await store.replay("orders", after=newest.id, limit=10) == []
+    assert await store.read("orders", after=newest.id, block_ms=None, limit=10) == []
+
+
 # Idempotency by event_id
 
 

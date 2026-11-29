@@ -172,7 +172,6 @@ class RedisStreamStore:
             validate_stream_cursor(after, allow_live=True)
         if after == "$":
             return []
-        await self._raise_if_cursor_trimmed(channel, after)
         minimum = "0-0" if after is None else f"({after}"
         try:
             rows = await self._client.xrange(
@@ -189,6 +188,8 @@ class RedisStreamStore:
                 after=after,
                 limit=limit,
             ) from exc
+        # After the read, never before it: see _raise_if_cursor_trimmed() (RR-CUR-02).
+        await self._raise_if_cursor_trimmed(channel, after)
         return [self._fields_to_event(stream_id, fields) for stream_id, fields in rows]
 
     async def read(
@@ -259,6 +260,13 @@ class RedisStreamStore:
         *,
         operation: str = "replay",
     ) -> None:
+        """Raise ReplayWindowExpiredError if ``after`` is older than the oldest event.
+
+        Callers check after reading the batch, never before. Trimming only removes the
+        oldest entries, so a cursor that is still retained now was retained during the
+        read, and the batch has no gap. A trim between the read and the check can only
+        make the check raise, never make the batch skip events.
+        """
         if after is None or after == "0-0":
             return
         try:

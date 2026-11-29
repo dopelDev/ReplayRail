@@ -123,7 +123,11 @@ The repository's `tests/test_store_contract.py` checks the behaviors that every 
 
 Clients should treat `last_event_id` as a recovery cursor within the configured retention window, not as a permanent archive pointer. If the cursor falls outside retained history and the backend can identify that condition, replay raises `ReplayWindowExpiredError`.
 
-The check is conservative: a cursor that is exactly the last trimmed event also counts as expired, even though no later event was lost, because the retained history alone cannot tell the two cases apart. While a WebSocket client catches up, the Redis backend checks retention whenever a read returns a full batch. That catches every trimmed cursor as long as `max_stream_length` is at least `websocket_batch_size`, which holds for the defaults (10 000 and 100).
+The check is conservative: a cursor that is exactly the last trimmed event also counts as expired, even though no later event was lost, because the retained history alone cannot tell the two cases apart.
+
+A trim that runs during a replay cannot make a batch skip events: the batch comes back complete, or the replay raises `ReplayWindowExpiredError`. The PostgreSQL backend checks retention and reads the batch under one snapshot. The Redis backend reads the batch first and checks retention after it, so a trim between the two can only raise the error. The Redis `read()`, which waits with `XREAD`, checks retention whenever it returns a full batch. That catches every trimmed cursor as long as `max_stream_length` is at least `websocket_batch_size`, which holds for the defaults (10 000 and 100). The WebSocket adapter catches a client up with `replay()` when fanout is on, which is the default, and with `read()` without fanout.
+
+A history deleted outside ReplayRail, for example with `DEL` or `XTRIM` to zero entries in Redis, is not detected: with no event left, a store cannot tell it from a channel that never had events, so a cursor into it raises no error. Step 8 of `ROADMAP.md` (RR-CUR-04) covers resets.
 
 ## WebSocket Close Codes
 

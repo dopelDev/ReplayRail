@@ -1,14 +1,21 @@
-"""Redis-store details, mostly against a fake client. The behaviors that every store
-shares are tested in tests/test_store_contract.py."""
+"""Redis-store details, mostly against a fake client. The tests at the end need a Redis
+server, through REDIS_URL. The behaviors that every store shares are tested in
+tests/test_store_contract.py."""
 
+import asyncio
 import json
+import os
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from typing import Any
+from uuid import uuid4
 
 import pytest
 
 from replayrail.errors import (
     DuplicateEventConflictError,
     DuplicateEventError,
+    ReplayWindowExpiredError,
     StoreError,
 )
 from replayrail.events import NewEvent, datetime_to_wire
@@ -290,3 +297,103 @@ async def test_redis_read_error_includes_operation_context() -> None:
     assert exc_info.value.context["operation"] == "read"
     assert exc_info.value.context["channel"] == "orders"
     assert exc_info.value.context["after"] == "$"
+
+
+# Against a Redis server
+
+
+@pytest.fixture
+async def redis_client() -> AsyncIterator[Any]:
+    if not os.getenv("REDIS_URL"):
+        pytest.skip("REDIS_URL not set")
+    redis = pytest.importorskip("redis.asyncio")
+    client = redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
+    try:
+        yield client
+    finally:
+        await client.aclose()
+
+
+class PausingRedis:
+    """Delegates to a Redis client. Once, right after its first command returns, it waits
+    for ``resume``, so that a test can act between two commands of the store."""
+
+    _COMMANDS = frozenset({"eval", "evalsha", "xlen", "xrange", "xread", "xrevrange"})
+
+    def __init__(self, client: Any) -> None:
+        self._client = client
+        self.paused = asyncio.Event()
+        self.resume = asyncio.Event()
+
+    def __getattr__(self, name: str) -> Any:
+        attribute = getattr(self._client, name)
+        if name not in self._COMMANDS:
+            return attribute
+
+        async def command(*args: Any, **kwargs: Any) -> Any:
+            result = await attribute(*args, **kwargs)
+            if not self.paused.is_set():
+                self.paused.set()
+                await self.resume.wait()
+            return result
+
+        return command
+
+
+def order_created() -> NewEvent:
+    return NewEvent(channel="orders", type="order.created", payload={})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["replay", "read"])
+async def test_a_trim_between_the_retention_check_and_the_read_drops_nothing(
+    redis_client: Any,
+    operation: str,
+) -> None:
+    prefix = f"test-rr-{uuid4().hex}"
+    store = RedisStreamStore(redis_client, stream_prefix=prefix)
+    events = [await store.publish(order_created(), maxlen=5, approximate=False) for _ in range(5)]
+    cursor = events[1].id
+    # A second store on the same stream, whose client pauses once, right after its first
+    # command. Where the retention check and the batch read are separate commands, the
+    # trim below lands between them (RR-CUR-02).
+    paused = PausingRedis(redis_client)
+    reader = RedisStreamStore(paused, stream_prefix=prefix)
+    if operation == "replay":
+        reading = asyncio.create_task(reader.replay("orders", after=cursor, limit=10))
+    else:
+        reading = asyncio.create_task(reader.read("orders", after=cursor, block_ms=None, limit=10))
+    await asyncio.wait_for(paused.paused.wait(), timeout=5)
+
+    # With maxlen=3, two more events trim every event up to and including events[3].
+    for _ in range(2):
+        await store.publish(order_created(), maxlen=3, approximate=False)
+    paused.resume.set()
+
+    try:
+        result = await asyncio.wait_for(reading, timeout=5)
+    except ReplayWindowExpiredError:
+        result = None  # An explicit error is a correct answer.
+    if result is not None:
+        # Otherwise the batch must continue right after the cursor, without a gap.
+        assert [event.id for event in result][:3] == [event.id for event in events[2:5]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("deletion", ["xtrim", "del"])
+async def test_a_history_deleted_outside_replayrail_is_not_detected(
+    redis_client: Any,
+    deletion: str,
+) -> None:
+    # A known limit, left to RR-CUR-04 (roadmap phase B1): once every event of a stream is
+    # gone, the store cannot tell a deleted history from a channel that never had events,
+    # so a cursor into it raises no error.
+    store = RedisStreamStore(redis_client, stream_prefix=f"test-rr-{uuid4().hex}")
+    first, *_ = [await store.publish(order_created()) for _ in range(3)]
+    if deletion == "xtrim":
+        await redis_client.xtrim(store.stream_key("orders"), maxlen=0, approximate=False)
+    else:
+        await redis_client.delete(store.stream_key("orders"))
+
+    assert await store.replay("orders", after=first.id, limit=10) == []
+    assert await store.read("orders", after=first.id, block_ms=None, limit=10) == []
