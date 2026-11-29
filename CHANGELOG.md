@@ -2,6 +2,33 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.3.4 - 2026-11-28
+
+### Fixed
+
+- `RedisStreamStore.replay()` could drop events silently. It checked retention before
+  reading the batch with `XRANGE`, so a publish that trimmed the stream between the two
+  commands made the batch skip events with no error. It now reads the batch first and
+  checks retention after it, as `read()` already did (RR-CUR-02 in the cursor review).
+  Trimming only removes the oldest entries, so a cursor still retained after the read
+  means the batch has no gap, and a trim between the two commands can only raise
+  `ReplayWindowExpiredError`. The fanout catch-up uses `replay()`. A deterministic test
+  pauses the store's client between the two commands to reproduce it.
+
+### Added
+
+- Tests, in every store, for a trim between two batches, a partial batch after the
+  oldest retained event and an empty batch after the newest event.
+- A trim during the fanout catch-up closes with 4410, tested with the memory and Redis
+  stores.
+- A Redis history deleted outside ReplayRail is not detected; a test records this known
+  limit, which step 8 of the roadmap takes up.
+
+### Changed
+
+- The README's Retention section describes how each backend keeps a trim from making a
+  batch skip events, and the limit for a history deleted outside ReplayRail.
+
 ## 0.3.3 - 2026-11-28
 
 ### Fixed
