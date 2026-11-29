@@ -14,7 +14,7 @@ pip install "replayrail[redis,fastapi]"
 pip install "replayrail[postgres,fastapi]"  # PostgreSQL instead of Redis
 ```
 
-For local development:
+For Local developmet:
 
 ```bash
 pip install -e ".[redis,fastapi,postgres,dev]"
