@@ -2,6 +2,22 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.3.9 - 2026-11-28
+
+### Added
+
+- Added the design of cursor scope and interpretation in `docs/design/cursor-scope.md`
+  (RR-CUR-04 and RR-CUR-05 in the cursor review), approved on 2026-11-28:
+  - cursors stay native `<milliseconds>-<sequence>` strings, and only the store
+    interprets them, through a `CursorCodec` per store;
+  - a cursor outside the channel's current history raises `CursorOutsideHistoryError` and
+    closes a WebSocket with 4410 `cursor_outside_history`. That covers a cursor ahead of
+    the newest event, and one into a deleted history;
+  - a store without `latest_cursor()` gets a `DeprecationWarning` in 0.3.10, and the
+    method becomes required in 0.4.0.
+
+  Nothing is implemented yet.
+
 ## 0.3.8 - 2026-11-28
 
 ### Changed
