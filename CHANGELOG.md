@@ -2,6 +2,30 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.3.5 - 2026-11-28
+
+### Added
+
+- Added the cursor contract in `docs/design/cursor-contract.md` (RR-CUR-03 in the cursor
+  review). It covers:
+  - the guarantee: every later event of the channel, in order and without gaps, or an
+    error that asks for a resynchronization;
+  - order per channel, the meaning of `None`, `0-0`, `$` and a position, and
+    `latest_cursor()`;
+  - retention in each store, the handoff from replay to live and the close codes;
+  - the client rules, and the limits that step 8 of the roadmap takes up.
+
+  Nothing is implemented yet.
+
+### Notes
+
+- The design records what a probe of 0.3.4 found. Phase A4 fixes all of it:
+  - malformed or out-of-range cursors close with 4410 or 1011 instead of 4400;
+  - `00-0` is not treated as the `0-0` sentinel;
+  - the memory store's positions can go back with the wall clock;
+  - the README's advice after a 4410 leaves a gap between reloading the state and
+    reconnecting.
+
 ## 0.3.4 - 2026-11-28
 
 ### Fixed
