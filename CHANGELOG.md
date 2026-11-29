@@ -2,6 +2,17 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.3.8 - 2026-11-28
+
+### Changed
+
+- The package description no longer says "powered by Redis Streams": it names Redis
+  Streams and PostgreSQL, and the keywords gain `postgresql` (RR-DOC-01 in the cursor
+  review). PyPI shows the new description from the next published version.
+- The README has a "Stores And Their Limits" section that describes the Redis, PostgreSQL
+  and memory stores, with their limits. Its "Known Limitation" section adds the cases that
+  cursors cannot detect.
+
 ## 0.3.7 - 2026-11-28
 
 ### Upgrading
