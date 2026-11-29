@@ -2,6 +2,31 @@
 
 All notable changes to ReplayRail are documented in this file.
 
+## 0.3.11 - 2026-11-28
+
+### Added
+
+- `CursorOutsideHistoryError`, a subclass of `ReplayWindowExpiredError` exported from
+  `replayrail`. `replay()` raises it in every store when a cursor is outside the channel's
+  current history (RR-CUR-04 in the cursor review, phase B3 of the roadmap,
+  `docs/design/cursor-scope.md`):
+  - the cursor is ahead of the channel's newest event, which covers a channel with no
+    events, a history deleted with Redis `DEL` or `XTRIM` to zero, and a recreated
+    history while it is still empty;
+  - or, in PostgreSQL, no event is left but the channel's row remembers a later position,
+    as after a `TRUNCATE`.
+- The WebSocket adapter closes with 4410 and the new reason `cursor_outside_history`. A
+  client that treats 4410 as "resynchronize" needs no change.
+
+### Changed
+
+- A cursor that `replay()` used to answer with an empty batch, because it was ahead of the
+  history, now raises. Code that catches `ReplayWindowExpiredError` catches it too.
+  `read()` does not check, because the adapter always replays a client's cursor first.
+- The tests that recorded these cases as known limits in 0.3.4 and 0.3.6 now check the
+  detection. New tests pin the limits that stay: a cursor from another channel inside this
+  channel's range, documented with a restored history in `docs/design/cursor-scope.md`.
+
 ## 0.3.10 - 2026-11-28
 
 ### Added
